@@ -4,6 +4,7 @@
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
+import Shell from 'gi://Shell';
 import St from 'gi://St';
 import * as DND from 'resource:///org/gnome/shell/ui/dnd.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -23,11 +24,13 @@ export class SpatialOverview {
     this._settings = owner._settings;
     this._signals  = [];
     this._modules  = new Map();
+    this._faces    = new Map();
     this._connect(Main.overview, 'window-drag-begin',
                   (_overview, window) => this.begin(window));
     this._connect(Main.overview, 'window-drag-end', () => this.end());
     this._connect(Main.overview, 'window-drag-cancelled', () => this.end());
     this._connect(Main.overview, 'hiding', () => this.end());
+    this._connect(Main.overview, 'hidden', () => this._releaseFaces());
     this._connect(Main.layoutManager, 'monitors-changed', () => this.end());
     this._connect(Main.extensionManager, 'extension-state-changed',
                   () => this._loadDocks());
@@ -186,6 +189,60 @@ export class SpatialOverview {
     this._display.queue_relayout();
   }
 
+  presentFace(workspace, wallpaperOpacity, spread) {
+    const useSurface = wallpaperOpacity === 0 && spread > 0;
+    if (wallpaperOpacity > 0) {
+      this.releaseFace(workspace);
+      return;
+    }
+
+    let face = this._faces.get(workspace);
+    if (!face) {
+      // The click action is on the full-sized preview container. Its
+      // reactive children (actual previews) remain independently pickable.
+      // Shell's native DND uses PickMode.ALL and still finds the workspace.
+      const reactive = [workspace, workspace._container, workspace._background]
+        .filter(actor => actor.reactive);
+      const destroy = workspace.connect('destroy', () => this._faces.delete(workspace));
+      face = {reactive, destroy, surface: null};
+      this._faces.set(workspace, face);
+      for (const actor of reactive) actor.reactive = false;
+    }
+
+    if (useSurface && !face.surface) {
+      face.surface = new St.Widget({
+        style_class: 'desktop-cube-spatial-surface',
+        reactive: false,
+        can_focus: false,
+        translation_z: 0.5,
+      });
+      face.surface.add_constraint(new Clutter.BindConstraint({
+        source: workspace._background,
+        coordinate: Clutter.BindCoordinate.ALL,
+      }));
+      Shell.util_set_hidden_from_pick(face.surface, true);
+      workspace.insert_child_below(face.surface, workspace._container);
+    } else if (!useSurface && face.surface) {
+      face.surface.destroy();
+      face.surface = null;
+    }
+
+    if (face.surface) face.surface.opacity = Math.round(255 * spread);
+  }
+
+  releaseFace(workspace) {
+    const face = this._faces.get(workspace);
+    if (!face) return;
+    this._faces.delete(workspace);
+    workspace.disconnect(face.destroy);
+    face.surface?.destroy();
+    for (const actor of face.reactive) actor.reactive = true;
+  }
+
+  _releaseFaces() {
+    for (const workspace of this._faces.keys()) this.releaseFace(workspace);
+  }
+
   _queueEnd() {
     if (this._finishIdle) return;
     // DND can emit end while acceptDrop still owns the picked actor.
@@ -225,7 +282,10 @@ export class SpatialOverview {
     this._engaged = false;
     this._fit     = null;
     this._display = null;
-    if (wasEngaged) this._owner?._queueOverviewCubeUpdate();
+    if (wasEngaged) {
+      this._releaseFaces();
+      if (!this._destroyed) this._owner?._queueOverviewCubeUpdate();
+    }
     this._workspaceTracker?.unblockUpdates();
     this._workspaceTracker = null;
     this._window           = null;
@@ -241,6 +301,7 @@ export class SpatialOverview {
     for (const [object, id] of this._signals) object.disconnect(id);
     this._signals = [];
     this._close();
+    this._releaseFaces();
     this._modules.clear();
     this._owner = null;
   }

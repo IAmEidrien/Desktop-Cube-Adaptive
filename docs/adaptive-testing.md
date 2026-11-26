@@ -95,3 +95,17 @@ Checkpoint 3 exercises Overview previews and desktop animation clones separately
 `--checkpoint peer` runs the lifecycle control with Cube never enabled. Compatibility
 probes force animations on for software-rendered sessions; the sticky probe also
 exercises reduced-motion completion. Inspect `shell.log` as well as assertions.
+
+## Spatial workspace rendering
+
+GNOME attaches the workspace click action to its full-size preview container.
+DC-A suppresses ordinary picking on a face and its empty preview container when
+the wallpaper reaches zero opacity. Visible previews retain their own input.
+Shell's native window DND uses `PickMode.ALL` and retains the workspace
+delegate. Temporary rounded surfaces fill wallpaper-free spatial destinations
+and are excluded from picking. The existing edge dwell and workspace actors
+are shared by both presentations.
+
+The native spatial probe checks stage picks with Hide wallpaper and with
+zero custom opacity. It also checks temporary destinations, cancellation and
+real window drops. New native cases are pending execution.

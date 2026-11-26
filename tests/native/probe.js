@@ -91,6 +91,47 @@ export default class Probe extends Extension {
     check(workspaces().length === 6, 'six existing Cube workspaces');
     const actors = [...workspaces()];
     const oldFit = display._fitModeAdjustment.value;
+    const workspaceOf = actor => {
+      for (let child = actor; child; child = child.get_parent())
+        if (workspaces().includes(child)) return child;
+      return null;
+    };
+    const previewOf = actor => {
+      for (let child = actor; child; child = child.get_parent())
+        if (child.metaWindow === window) return child;
+      return null;
+    };
+    const pickFaces = () => {
+      const monitor = Main.layoutManager.primaryMonitor;
+      let blank = 0;
+      let previews = 0;
+      let blocked = 0;
+      for (let y = monitor.y + 16; y < monitor.y + monitor.height - 16; y += 24) {
+        for (let x = monitor.x + 16; x < monitor.x + monitor.width - 16; x += 24) {
+          const all = global.stage.get_actor_at_pos(Clutter.PickMode.ALL, x, y);
+          const hit = global.stage.get_actor_at_pos(Clutter.PickMode.REACTIVE, x, y);
+          const face = workspaceOf(all);
+          if (previewOf(hit)) previews++;
+          if (face?._background.opacity !== 0 || previewOf(hit)) continue;
+          blank++;
+          if (workspaceOf(hit)?._background.opacity === 0) blocked++;
+        }
+      }
+      return {blank, previews, blocked};
+    };
+    const activeOpacity = settings.get_int('active-workpace-opacity');
+    const inactiveOpacity = settings.get_int('inactive-workpace-opacity');
+    for (const hideWallpaper of [true, false]) {
+      settings.set_boolean('hide-wallpaper', hideWallpaper);
+      settings.set_int('active-workpace-opacity', hideWallpaper ? 255 : 0);
+      settings.set_int('inactive-workpace-opacity', hideWallpaper ? 255 : 0);
+      await wait(250);
+      const picks = pickFaces();
+      check(picks.blank > 0 && picks.blocked === 0,
+            'transparent workspace backgrounds pass ordinary pointer picks through');
+      check(picks.previews > 0, 'visible window preview retains pointer picks');
+    }
+    settings.set_boolean('hide-wallpaper', true);
     for (const side of ['top', 'right', 'bottom', 'left']) {
       settings.set_string('spatial-edge', side);
       spatial.begin(window);
@@ -108,6 +149,10 @@ export default class Probe extends Extension {
             `${side} reuses existing workspace actors`);
       check(workspaces().every(w => w.visible && Math.abs(w.rotation_angle_y) < 0.01),
             `${side} workspaces flat and visible`);
+      check(workspaces().every(w => {
+        const surface = spatial._faces.get(w)?.surface;
+        return w._background.opacity === 0 && surface?.mapped && !surface.reactive;
+      }), `${side} hidden wallpaper yields decorative drop surfaces`);
       const boxes = workspaces().map(
         w => [...w.get_transformed_position(), ...w.get_transformed_size()]);
       check(boxes.every(b => b.every(Number.isFinite) && b[2] > 0 && b[3] > 0),
@@ -119,7 +164,12 @@ export default class Probe extends Extension {
       await wait(100);
       check(!spatial.active && display._fitModeAdjustment.value === oldFit,
             `${side} cancellation restores layout`);
+      check([...spatial._faces.values()].every(face => !face.surface),
+            `${side} cancellation removes decorative surfaces`);
     }
+    settings.set_boolean('hide-wallpaper', false);
+    settings.set_int('active-workpace-opacity', activeOpacity);
+    settings.set_int('inactive-workpace-opacity', inactiveOpacity);
     spatial.begin(window);
     spatial.show(0);
     await wait(300);

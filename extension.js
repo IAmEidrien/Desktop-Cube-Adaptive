@@ -180,7 +180,7 @@ export default class DesktopCube extends Extension {
         extensionThis._origUpdateWorkspacesState.apply(this);
         this.rotation_angle_x = 0;
         this.pivot_point_z    = 0;
-        this._workspaces.forEach(w => {
+        this._workspaces.forEach((w, index) => {
           w.show();
           w.rotation_angle_y = 0;
           w.pivot_point_z    = 0;
@@ -189,7 +189,10 @@ export default class DesktopCube extends Extension {
           w.translation_z    = 0;
           w.set_scale(1, 1);
           w.stateAdjustment.value = 1;
-          w._background.set_opacity(255);
+          const distance = Math.clamp(index - this._scrollAdjustment.value, -1, 1);
+          const opacity = extensionThis._workspaceWallpaperOpacity(distance, 1);
+          w._background.set_opacity(opacity);
+          extensionThis._spatial.presentFace(w, opacity, 1);
           w._container.translation_z = 0;
           w._container.get_children().forEach(actor => {
             actor.translation_z = 0;
@@ -220,6 +223,13 @@ export default class DesktopCube extends Extension {
         if (!needsDelegatedState) {
           extensionThis._origUpdateWorkspacesState.apply(this);
         }
+        this._workspaces.forEach((w, index) => {
+          const mode = extensionThis._getOverviewMode(this);
+          const distance = Math.clamp(index - this._scrollAdjustment.value, -1, 1);
+          const opacity = extensionThis._workspaceWallpaperOpacity(distance, mode);
+          w._background.set_opacity(opacity);
+          extensionThis._spatial?.presentFace(w, opacity, 0);
+        });
         if (extensionThis._getAppDrawerMode(this) < 0.999) {
           this._workspaces.forEach(w => {
             if (!cubeWorkspaceSet.has(w)) w.hide();
@@ -253,6 +263,7 @@ export default class DesktopCube extends Extension {
       // The transition still unfolds smoothly because cubeMode approaches zero on the way
       // there, but once settled we leave visibility and input entirely to GNOME/V-Shell.
       if (appDrawerMode > 0.999) {
+        this._workspaces.forEach(w => extensionThis._spatial?.releaseFace(w));
         return;
       }
 
@@ -260,10 +271,12 @@ export default class DesktopCube extends Extension {
       // underlying implementation may intentionally cull distant workspaces for
       // performance. Keep the optional trailing empty workspace out of the picking tree.
       this._workspaces.forEach(w => {
-        if (cubeWorkspaceSet.has(w))
+        if (cubeWorkspaceSet.has(w)) {
           w.show();
-        else
+        } else {
+          extensionThis._spatial?.releaseFace(w);
           w.hide();
+        }
       });
 
       // First we need the width of a single workspace. Simply calling
@@ -342,12 +355,9 @@ export default class DesktopCube extends Extension {
         // fades the per-workspace background actor to zero while leaving window clones
         // untouched, allowing V-Shell / Blur my Shell / GNOME's overview background to
         // own the surface behind the cube.
-        const opacityA = extensionThis._settings.get_int('active-workpace-opacity');
-        const opacityB = extensionThis._settings.get_int('inactive-workpace-opacity');
-        const configuredOpacity = Util.lerp(opacityA, opacityB, Math.abs(dist));
-        const targetOpacity =
-          extensionThis._settings.get_boolean('hide-wallpaper') ? 0 : configuredOpacity;
-        w._background.set_opacity(Util.lerp(255, targetOpacity, overviewMode));
+        const opacity = extensionThis._workspaceWallpaperOpacity(dist, overviewMode);
+        w._background.set_opacity(opacity);
+        extensionThis._spatial?.presentFace(w, opacity, 0);
 
         // Update workspace scale only in app grid mode. The 0.94 is supposed to be the
         // same value as the WORKSPACE_INACTIVE_SCALE defined here:
@@ -730,7 +740,8 @@ export default class DesktopCube extends Extension {
     // Geometry / visibility settings should take effect immediately when preferences are
     // changed while the overview is open. Notify the overview adjustment to make each
     // WorkspacesView recompute its transforms without requiring a workspace gesture.
-    ['hide-wallpaper', 'hide-empty-workspace', 'allow-workspace-looping',
+    ['hide-wallpaper', 'active-workpace-opacity', 'inactive-workpace-opacity',
+     'hide-empty-workspace', 'allow-workspace-looping',
      'last-first-gap']
       .forEach(key => this._connectSetting(`changed::${key}`, () => {
         this._queueOverviewCubeUpdate();
@@ -1059,6 +1070,7 @@ export default class DesktopCube extends Extension {
 
     updateMonitorPerspective();
     this._spatial = new SpatialOverview(this);
+    this._queueOverviewCubeUpdate();
     this._sticky  = new StickyPresentation(this);
   }
 
@@ -1516,6 +1528,14 @@ export default class DesktopCube extends Extension {
     }
 
     return neighbor;
+  }
+
+  _workspaceWallpaperOpacity(distance, overviewMode) {
+    const active = this._settings.get_int('active-workpace-opacity');
+    const inactive = this._settings.get_int('inactive-workpace-opacity');
+    const target = this._settings.get_boolean('hide-wallpaper') ?
+      0 : Util.lerp(active, inactive, Math.abs(distance));
+    return Math.round(Util.lerp(255, target, overviewMode));
   }
 
   _queueOverviewCubeUpdate() {
