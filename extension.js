@@ -175,7 +175,7 @@ export default class DesktopCube extends Extension {
     // https://gitlab.gnome.org/GNOME/gnome-shell/-/blob/main/js/ui/workspacesView.js#L255
     WorkspacesView.prototype._updateWorkspacesState = function() {
       const spatial = extensionThis._spatial;
-      const spread = spatial?.active ? spatial.progress : 0;
+      const spread  = spatial?.active ? spatial.progress : 0;
       if (!this._workspaces.length) return;
       // In V-Shell's vertical layout, let the underlying implementation establish
       // visibility and workspace-mode state before Desktop Cube adds 3D transforms. We
@@ -190,9 +190,9 @@ export default class DesktopCube extends Extension {
       // Hide the dynamic trailing empty workspace from the cube if requested. We keep
       // GNOME/V-Shell's actor and allocation intact; it is simply excluded from Desktop
       // Cube's face geometry and hidden while the window-picker cube is active.
-      const ordinaryFaces = extensionThis._getCubeWorkspaces(this._workspaces);
-      const ordinarySet = new Set(ordinaryFaces);
-      const cubeWorkspaces = spread > 0 ? this._workspaces : ordinaryFaces;
+      const ordinaryFaces    = extensionThis._getCubeWorkspaces(this._workspaces);
+      const ordinarySet      = new Set(ordinaryFaces);
+      const cubeWorkspaces   = spread > 0 ? this._workspaces : ordinaryFaces;
       const cubeWorkspaceSet = new Set(cubeWorkspaces);
 
       // Use only the underlying implementation if fewer than two visible cube faces
@@ -203,9 +203,9 @@ export default class DesktopCube extends Extension {
           extensionThis._origUpdateWorkspacesState.apply(this);
         }
         this._workspaces.forEach((w, index) => {
-          const mode = extensionThis._getOverviewMode(this);
+          const mode     = extensionThis._getOverviewMode(this);
           const distance = Math.clamp(index - this._scrollAdjustment.value, -1, 1);
-          const opacity = extensionThis._workspaceWallpaperOpacity(distance, mode);
+          const opacity  = extensionThis._workspaceWallpaperOpacity(distance, mode);
           w._background.set_opacity(opacity);
           extensionThis._spatial?.presentFace(w, opacity, 0);
         });
@@ -252,8 +252,10 @@ export default class DesktopCube extends Extension {
       this._workspaces.forEach(w => {
         if (cubeWorkspaceSet.has(w)) {
           w.show();
-          if (ordinarySet.has(w)) spatial?.restoreFaceOpacity(w);
-          else spatial.revealFace(w, spread);
+          if (ordinarySet.has(w))
+            spatial?.restoreFaceOpacity(w);
+          else
+            spatial.revealFace(w, spread);
         } else {
           spatial?.restoreFaceOpacity(w);
           extensionThis._spatial?.releaseFace(w);
@@ -279,12 +281,12 @@ export default class DesktopCube extends Extension {
       }
 
       // That's the angle between consecutive workspaces.
-      const faceAngle = ordinaryFaces.length > 1 ?
-        extensionThis._getFaceAngle(ordinaryFaces.length) : 0;
+      const faceAngle =
+        ordinaryFaces.length > 1 ? extensionThis._getFaceAngle(ordinaryFaces.length) : 0;
 
       // That's the z-distance from the cube faces to the rotation pivot.
-      const centerDepth = faceAngle > 0 ?
-        extensionThis._getCenterDist(workspaceWidth, faceAngle) : 0;
+      const centerDepth =
+        faceAngle > 0 ? extensionThis._getCenterDist(workspaceWidth, faceAngle) : 0;
 
       // Apply vertical rotation if required. This comes from the pitch value of the
       // modified SwipeTracker created by _addOverviewDragGesture() further below.
@@ -298,9 +300,11 @@ export default class DesktopCube extends Extension {
       // zero. The strengths of both effects are small during horizontal rotations to make
       // workspace-switching not so obtrusive. However, during vertical rotations, the
       // effects are stronger.
-      const [depthOffset, explode] = extensionThis._getExplodeFactors(
-        this._scrollAdjustment.value, extensionThis._pitch.value, centerDepth,
-        this._monitorIndex).map(value => value * (1 - spread));
+      const [depthOffset, explode] =
+        extensionThis
+          ._getExplodeFactors(this._scrollAdjustment.value, extensionThis._pitch.value,
+                              centerDepth, this._monitorIndex)
+          .map(value => value * (1 - spread));
 
       // Now loop through the visible cube faces and compute the individual rotations.
       cubeWorkspaces.forEach((w, index) => {
@@ -333,8 +337,7 @@ export default class DesktopCube extends Extension {
         // ensures that we can actually see them if we look at the cube from the front.
         // The value is set to zero if we have five or more workspaces.
         if (ordinaryFaces.length <= 4) {
-          w.translation_x =
-            dist * overviewMode * (1 - spread) *
+          w.translation_x = dist * overviewMode * (1 - spread) *
             extensionThis._settings.get_int('horizontal-stretch');
         } else {
           w.translation_x = 0;
@@ -731,8 +734,7 @@ export default class DesktopCube extends Extension {
     // changed while the overview is open. Notify the overview adjustment to make each
     // WorkspacesView recompute its transforms without requiring a workspace gesture.
     ['hide-wallpaper', 'active-workpace-opacity', 'inactive-workpace-opacity',
-     'hide-empty-workspace', 'allow-workspace-looping',
-     'last-first-gap']
+     'hide-empty-workspace', 'allow-workspace-looping', 'last-first-gap']
       .forEach(key => this._connectSetting(`changed::${key}`, () => {
         this._queueOverviewCubeUpdate();
       }));
@@ -1061,7 +1063,7 @@ export default class DesktopCube extends Extension {
     updateMonitorPerspective();
     this._spatial = new SpatialOverview(this);
     this._queueOverviewCubeUpdate();
-    this._sticky  = new StickyPresentation(this);
+    this._sticky = new StickyPresentation(this);
   }
 
   // This function could be called after the extension is uninstalled, disabled in GNOME
@@ -1522,10 +1524,11 @@ export default class DesktopCube extends Extension {
   }
 
   _workspaceWallpaperOpacity(distance, overviewMode) {
-    const active = this._settings.get_int('active-workpace-opacity');
+    const active   = this._settings.get_int('active-workpace-opacity');
     const inactive = this._settings.get_int('inactive-workpace-opacity');
-    const target = this._settings.get_boolean('hide-wallpaper') ?
-      0 : Util.lerp(active, inactive, Math.abs(distance));
+    const target   = this._settings.get_boolean('hide-wallpaper') ?
+        0 :
+        Util.lerp(active, inactive, Math.abs(distance));
     return Math.round(Util.lerp(255, target, overviewMode));
   }
 
@@ -1615,7 +1618,8 @@ export default class DesktopCube extends Extension {
     // Fit-all is a layout choice, not the app-grid state. V-Shell may leave fit
     // at SINGLE when thumbnails are disabled, even while the app grid is open.
     const appGrid = Math.clamp(workspacesView._overviewAdjustment.value - 1, 0, 1);
-    return this._spatial?.active ? appGrid :
+    return this._spatial?.active ?
+      appGrid :
       Math.max(workspacesView._fitModeAdjustment.value, appGrid);
   }
 

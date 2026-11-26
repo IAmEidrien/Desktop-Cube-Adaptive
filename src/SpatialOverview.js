@@ -172,25 +172,24 @@ export class SpatialOverview {
     if (!this._engaged) {
       this._display = Main.overview._overview.controls._workspacesDisplay;
       // Newer Shell versions skip ease() if the adjustment has no mapped actor.
-      this._spread = new St.Adjustment({
+      this._spread       = new St.Adjustment({
         actor: this._display,
         lower: 0,
         upper: 1,
         value: 0,
-      });
-      this._spreadSignal =
-        this._spread.connect('notify::value', () => this.refresh());
-      const adjustments = new Set([this._display._fitModeAdjustment]);
+            });
+      this._spreadSignal = this._spread.connect('notify::value', () => this.refresh());
+      const adjustments  = new Set([this._display._fitModeAdjustment]);
       for (const view of this._display._workspacesViews ?? []) {
         const fit = (view._workspacesView ?? view)._fitModeAdjustment;
         if (fit) adjustments.add(fit);
       }
-      this._fits = [...adjustments].map(adjustment => ({
-        adjustment,
-        value: adjustment.value,
-        upper: adjustment.upper,
-      }));
-      this._engaged = true;
+      this._fits             = [...adjustments].map(adjustment => ({
+                                          adjustment,
+                                          value: adjustment.value,
+                                          upper: adjustment.upper,
+                                        }));
+      this._engaged          = true;
       this._workspaceTracker = Main.wm._workspaceTracker;
       this._workspaceTracker.blockUpdates();
       for (const {adjustment} of this._fits) {
@@ -274,10 +273,10 @@ export class SpatialOverview {
       // The click action is on the full-sized preview container. Its
       // reactive children (actual previews) remain independently pickable.
       // Shell's native DND uses PickMode.ALL and still finds the workspace.
-      const reactive = [workspace, workspace._container, workspace._background]
-        .filter(actor => actor.reactive);
+      const reactive = [workspace, workspace._container, workspace._background].filter(
+        actor => actor.reactive);
       const destroy = workspace.connect('destroy', () => this._faces.delete(workspace));
-      face = {reactive, destroy, surface: null};
+      face          = {reactive, destroy, surface: null};
       this._faces.set(workspace, face);
       for (const actor of reactive) actor.reactive = false;
     }
@@ -338,7 +337,7 @@ export class SpatialOverview {
     this._dragging = false;
     if (this._monitor) DND.removeDragMonitor(this._monitor);
     this._monitor = null;
-    this._window = null;
+    this._window  = null;
   }
 
   _restoreInput() {
@@ -349,13 +348,13 @@ export class SpatialOverview {
   _releaseLayout() {
     if (!this._engaged) return;
     this._engaged = false;
-    this._target = null;
+    this._target  = null;
     this._spread.disconnect(this._spreadSignal);
-    this._spread = null;
+    this._spread       = null;
     this._spreadSignal = 0;
-    const appGrid = this._owner._isAppGridActive();
+    const appGrid      = this._owner._isAppGridActive();
     for (const {adjustment, value, upper} of this._fits) {
-      const target = appGrid ? (this._display._getFitModeForState?.(2) ?? 1) : value;
+      const target     = appGrid ? (this._display._getFitModeForState?.(2) ?? 1) : value;
       adjustment.value = upper === undefined ? target : Math.min(target, upper);
       if (upper !== undefined) adjustment.upper = upper;
     }

@@ -88,8 +88,8 @@ export default class Probe extends Extension {
     const views = () => display._workspacesViews;
     const workspaces = () => views().find(v => v._workspaces?.length)?._workspaces;
     check(workspaces().length === 6, 'six existing Cube workspaces');
-    let actors = [...workspaces()];
-    const oldFit = display._fitModeAdjustment.value;
+    let actors        = [...workspaces()];
+    const oldFit      = display._fitModeAdjustment.value;
     const workspaceOf = actor => {
       for (let child = actor; child; child = child.get_parent())
         if (workspaces().includes(child)) return child;
@@ -102,13 +102,13 @@ export default class Probe extends Extension {
     };
     const pickFaces = () => {
       const monitor = Main.layoutManager.primaryMonitor;
-      let blank = 0;
-      let previews = 0;
-      let blocked = 0;
+      let blank     = 0;
+      let previews  = 0;
+      let blocked   = 0;
       for (let y = monitor.y + 16; y < monitor.y + monitor.height - 16; y += 24) {
         for (let x = monitor.x + 16; x < monitor.x + monitor.width - 16; x += 24) {
-          const all = global.stage.get_actor_at_pos(Clutter.PickMode.ALL, x, y);
-          const hit = global.stage.get_actor_at_pos(Clutter.PickMode.REACTIVE, x, y);
+          const all  = global.stage.get_actor_at_pos(Clutter.PickMode.ALL, x, y);
+          const hit  = global.stage.get_actor_at_pos(Clutter.PickMode.REACTIVE, x, y);
           const face = workspaceOf(all);
           if (previewOf(hit)) previews++;
           if (face?._background.opacity !== 0 || previewOf(hit)) continue;
@@ -118,7 +118,7 @@ export default class Probe extends Extension {
       }
       return {blank, previews, blocked};
     };
-    const activeOpacity = settings.get_int('active-workpace-opacity');
+    const activeOpacity   = settings.get_int('active-workpace-opacity');
     const inactiveOpacity = settings.get_int('inactive-workpace-opacity');
     for (const hideWallpaper of [true, false]) {
       settings.set_boolean('hide-wallpaper', hideWallpaper);
@@ -131,26 +131,27 @@ export default class Probe extends Extension {
       check(picks.previews > 0, 'visible window preview retains pointer picks');
     }
     settings.set_boolean('hide-wallpaper', true);
-    const frameSeries = {};
+    const frameSeries      = {};
     const sampleTransition = async (label, start, done, wallpaperHidden = true) => {
-      const frames = [];
+      const frames    = [];
       const startTime = GLib.get_monotonic_time();
-      const id = global.stage.connect('after-update', () => {
+      const id        = global.stage.connect('after-update', () => {
         frames.push({
           elapsed: (GLib.get_monotonic_time() - startTime) / 1000,
           progress: spatial.progress,
           fit: display._fitModeAdjustment.value,
-          faces: workspaces().map(w => ({
-            index: w.metaWorkspace.index(),
-            visible: w.visible,
-            angle: w.rotation_angle_y,
-            depth: w.translation_z,
-            wallpaper: w._background.opacity,
-            surface: spatial._faces.get(w)?.surface?.opacity ?? 0,
-            box: [...w.get_transformed_position(), ...w.get_transformed_size()],
-          })),
-        });
-      });
+          faces: workspaces().map(
+            w => ({
+              index: w.metaWorkspace.index(),
+              visible: w.visible,
+              angle: w.rotation_angle_y,
+              depth: w.translation_z,
+              wallpaper: w._background.opacity,
+              surface: spatial._faces.get(w)?.surface?.opacity ?? 0,
+              box: [...w.get_transformed_position(), ...w.get_transformed_size()],
+            })),
+               });
+             });
       try {
         start();
         for (let count = 0; count < 100 && !done(); count++) await wait(20);
@@ -165,20 +166,22 @@ export default class Probe extends Extension {
       check(new Set(interior.map(frame => frame.progress)).size >= 2,
             `${label} renders multiple distinct intermediate frames`);
       const direction = label.includes('unfold') ? 1 : -1;
-      check(frames.every((frame, i) => !i ||
-              direction * (frame.progress - frames[i - 1].progress) >= -0.001),
-            `${label} progress is monotonic`);
-      check(interior.every(frame => frame.faces.filter(face => face.visible).every(
-        face => face.box.every(Number.isFinite) &&
-          (!wallpaperHidden || face.wallpaper === 0))),
+      check(
+        frames.every((frame, i) => !i ||
+                       direction * (frame.progress - frames[i - 1].progress) >= -0.001),
+        `${label} progress is monotonic`);
+      check(
+        interior.every(frame => frame.faces.filter(face => face.visible)
+                                  .every(face => face.box.every(Number.isFinite) &&
+                                           (!wallpaperHidden || face.wallpaper === 0))),
         `${label} frames have finite geometry and preserve wallpaper visibility`);
       return interior.at(-1).elapsed;
     };
     const shellSettings = new Gio.Settings({schema_id: 'org.gnome.desktop.interface'});
     const previousAnimations = shellSettings.get_boolean('enable-animations');
-    const previousForce = global.force_animations;
+    const previousForce      = global.force_animations;
     const peer = Main.extensionManager.lookup('vertical-workspaces@G-dH.github.com');
-    const peerSettings = peer?.state === 1 ? peer.stateObj.getSettings() : null;
+    const peerSettings  = peer?.state === 1 ? peer.stateObj.getSettings() : null;
     const previousSpeed = peerSettings?.get_int('animation-speed-factor');
     const unfold = () => {
       spatial.begin(window);
@@ -192,7 +195,7 @@ export default class Probe extends Extension {
         peerSettings?.set_int('animation-speed-factor', speed);
         await wait(650);
         times.push(await sampleTransition(`unfold-${speed}`, unfold,
-                                         () => spatial.progress === 1));
+                                          () => spatial.progress === 1));
         await sampleTransition(`fold-${speed}`, () => spatial.end(),
                                () => !spatial.active);
       }
@@ -206,7 +209,8 @@ export default class Probe extends Extension {
       check(spatial.progress === 1, 'reduced motion unfolds immediately');
       spatial.end();
       await wait(80);
-      check(!spatial.active && spatial.progress === 0, 'reduced motion folds immediately');
+      check(!spatial.active && spatial.progress === 0,
+            'reduced motion folds immediately');
     } finally {
       spatial.reset();
       shellSettings.set_boolean('enable-animations', previousAnimations);
@@ -215,7 +219,7 @@ export default class Probe extends Extension {
       await wait(650);
     }
 
-    actors = [...workspaces()];
+    actors            = [...workspaces()];
     const waitForFold = async () => {
       for (let count = 0; count < 100 && spatial.active; count++) await wait(25);
     };
@@ -239,7 +243,8 @@ export default class Probe extends Extension {
       check(workspaces().every(w => {
         const surface = spatial._faces.get(w)?.surface;
         return w._background.opacity === 0 && surface?.mapped && !surface.reactive;
-      }), `${side} hidden wallpaper yields decorative drop surfaces`);
+      }),
+            `${side} hidden wallpaper yields decorative drop surfaces`);
       const boxes = workspaces().map(
         w => [...w.get_transformed_position(), ...w.get_transformed_size()]);
       check(boxes.every(b => b.every(Number.isFinite) && b[2] > 0 && b[3] > 0),
