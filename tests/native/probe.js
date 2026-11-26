@@ -74,9 +74,8 @@ export default class Probe extends Extension {
       (Clutter.get_default_backend?.() ?? global.stage.get_context().get_backend())
         .get_default_seat()
         .create_virtual_device(Clutter.InputDeviceType.POINTER_DEVICE);
-    const move = (x, y) => pointer.notify_relative_motion(GLib.get_monotonic_time(),
-                                                          x - global.get_pointer()[0],
-                                                          y - global.get_pointer()[1]);
+    const move = (x, y) =>
+      pointer.notify_absolute_motion(GLib.get_monotonic_time(), x, y);
     move(500, 400);
     await wait(200);
     move(500, 400);
@@ -89,7 +88,7 @@ export default class Probe extends Extension {
     const views = () => display._workspacesViews;
     const workspaces = () => views().find(v => v._workspaces?.length)?._workspaces;
     check(workspaces().length === 6, 'six existing Cube workspaces');
-    const actors = [...workspaces()];
+    let actors = [...workspaces()];
     const oldFit = display._fitModeAdjustment.value;
     const workspaceOf = actor => {
       for (let child = actor; child; child = child.get_parent())
@@ -132,6 +131,94 @@ export default class Probe extends Extension {
       check(picks.previews > 0, 'visible window preview retains pointer picks');
     }
     settings.set_boolean('hide-wallpaper', true);
+    const frameSeries = {};
+    const sampleTransition = async (label, start, done, wallpaperHidden = true) => {
+      const frames = [];
+      const startTime = GLib.get_monotonic_time();
+      const id = global.stage.connect('after-update', () => {
+        frames.push({
+          elapsed: (GLib.get_monotonic_time() - startTime) / 1000,
+          progress: spatial.progress,
+          fit: display._fitModeAdjustment.value,
+          faces: workspaces().map(w => ({
+            index: w.metaWorkspace.index(),
+            visible: w.visible,
+            angle: w.rotation_angle_y,
+            depth: w.translation_z,
+            wallpaper: w._background.opacity,
+            surface: spatial._faces.get(w)?.surface?.opacity ?? 0,
+            box: [...w.get_transformed_position(), ...w.get_transformed_size()],
+          })),
+        });
+      });
+      try {
+        start();
+        for (let count = 0; count < 100 && !done(); count++) await wait(20);
+        await wait(60);
+      } finally {
+        global.stage.disconnect(id);
+      }
+      frameSeries[label] = frames;
+      GLib.file_set_contents(`${root}/spatial-frames.json`, JSON.stringify(frameSeries));
+      check(done(), `${label} settles`);
+      const interior = frames.filter(frame => frame.progress > 0 && frame.progress < 1);
+      check(new Set(interior.map(frame => frame.progress)).size >= 2,
+            `${label} renders multiple distinct intermediate frames`);
+      const direction = label.includes('unfold') ? 1 : -1;
+      check(frames.every((frame, i) => !i ||
+              direction * (frame.progress - frames[i - 1].progress) >= -0.001),
+            `${label} progress is monotonic`);
+      check(interior.every(frame => frame.faces.filter(face => face.visible).every(
+        face => face.box.every(Number.isFinite) &&
+          (!wallpaperHidden || face.wallpaper === 0))),
+        `${label} frames have finite geometry and preserve wallpaper visibility`);
+      return interior.at(-1).elapsed;
+    };
+    const shellSettings = new Gio.Settings({schema_id: 'org.gnome.desktop.interface'});
+    const previousAnimations = shellSettings.get_boolean('enable-animations');
+    const previousForce = global.force_animations;
+    const peer = Main.extensionManager.lookup('vertical-workspaces@G-dH.github.com');
+    const peerSettings = peer?.state === 1 ? peer.stateObj.getSettings() : null;
+    const previousSpeed = peerSettings?.get_int('animation-speed-factor');
+    const unfold = () => {
+      spatial.begin(window);
+      spatial.show(Main.layoutManager.primaryIndex);
+    };
+    global.force_animations = true;
+    shellSettings.set_boolean('enable-animations', true);
+    try {
+      const times = [];
+      for (const speed of peerSettings ? [100, 175] : [100]) {
+        peerSettings?.set_int('animation-speed-factor', speed);
+        await wait(650);
+        times.push(await sampleTransition(`unfold-${speed}`, unfold,
+                                         () => spatial.progress === 1));
+        await sampleTransition(`fold-${speed}`, () => spatial.end(),
+                               () => !spatial.active);
+      }
+      if (peerSettings)
+        check(times[1] > times[0], 'V-Shell animation speed changes transition timing');
+
+      global.force_animations = false;
+      shellSettings.set_boolean('enable-animations', false);
+      await wait(100);
+      unfold();
+      check(spatial.progress === 1, 'reduced motion unfolds immediately');
+      spatial.end();
+      await wait(80);
+      check(!spatial.active && spatial.progress === 0, 'reduced motion folds immediately');
+    } finally {
+      spatial.reset();
+      shellSettings.set_boolean('enable-animations', previousAnimations);
+      global.force_animations = previousForce;
+      if (peerSettings) peerSettings.set_int('animation-speed-factor', previousSpeed);
+      await wait(650);
+    }
+
+    actors = [...workspaces()];
+    const waitForFold = async () => {
+      for (let count = 0; count < 100 && spatial.active; count++) await wait(25);
+    };
     for (const side of ['top', 'right', 'bottom', 'left']) {
       settings.set_string('spatial-edge', side);
       spatial.begin(window);
@@ -161,7 +248,7 @@ export default class Probe extends Extension {
       check(target.handleDragOver({metaWindow: window}) !== undefined,
             'native drag target remains available');
       spatial.end();
-      await wait(100);
+      await waitForFold();
       check(!spatial.active && display._fitModeAdjustment.value === oldFit,
             `${side} cancellation restores layout`);
       check([...spatial._faces.values()].every(face => !face.surface),
@@ -179,7 +266,7 @@ export default class Probe extends Extension {
     check(accepted && window.get_workspace().index() === 4,
           'native drop moves window across four workspaces');
     spatial.end();
-    await wait(200);
+    await waitForFold();
     if (Number(GLib.getenv('TEST_MONITORS')) > 1) {
       const secondary = views().find(v => v._workspacesView)?._workspacesView;
       check(!!secondary, 'secondary workspace view exists');
@@ -197,7 +284,7 @@ export default class Probe extends Extension {
               window.get_monitor() === 1 && window.get_workspace().index() === 3,
             'native secondary drop changes monitor and workspace');
       spatial.end();
-      await wait(200);
+      await waitForFold();
       check(fit.upper === upper && fit.value === value, 'secondary fit bounds restored');
       window.move_to_monitor(0);
       await wait(200);

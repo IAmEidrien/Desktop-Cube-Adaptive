@@ -153,8 +153,6 @@ export default class DesktopCube extends Extension {
       const origValue =
         extensionThis._origGetSpacing.apply(this, [box, fitMode, vertical]);
 
-      if (extensionThis._spatial?.active) return origValue;
-
       if (fitMode == FitMode.ALL) {
         return origValue;
       }
@@ -176,30 +174,9 @@ export default class DesktopCube extends Extension {
     // repositioned.
     // https://gitlab.gnome.org/GNOME/gnome-shell/-/blob/main/js/ui/workspacesView.js#L255
     WorkspacesView.prototype._updateWorkspacesState = function() {
-      if (extensionThis._spatial?.active) {
-        extensionThis._origUpdateWorkspacesState.apply(this);
-        this.rotation_angle_x = 0;
-        this.pivot_point_z    = 0;
-        this._workspaces.forEach((w, index) => {
-          w.show();
-          w.rotation_angle_y = 0;
-          w.pivot_point_z    = 0;
-          w.translation_x    = 0;
-          w.translation_y    = 0;
-          w.translation_z    = 0;
-          w.set_scale(1, 1);
-          w.stateAdjustment.value = 1;
-          const distance = Math.clamp(index - this._scrollAdjustment.value, -1, 1);
-          const opacity = extensionThis._workspaceWallpaperOpacity(distance, 1);
-          w._background.set_opacity(opacity);
-          extensionThis._spatial.presentFace(w, opacity, 1);
-          w._container.translation_z = 0;
-          w._container.get_children().forEach(actor => {
-            actor.translation_z = 0;
-          });
-        });
-        return;
-      }
+      const spatial = extensionThis._spatial;
+      const spread = spatial?.active ? spatial.progress : 0;
+      if (!this._workspaces.length) return;
       // In V-Shell's vertical layout, let the underlying implementation establish
       // visibility and workspace-mode state before Desktop Cube adds 3D transforms. We
       // also delegate during app-grid transitions for input isolation. Stock horizontal
@@ -213,13 +190,15 @@ export default class DesktopCube extends Extension {
       // Hide the dynamic trailing empty workspace from the cube if requested. We keep
       // GNOME/V-Shell's actor and allocation intact; it is simply excluded from Desktop
       // Cube's face geometry and hidden while the window-picker cube is active.
-      const cubeWorkspaces   = extensionThis._getCubeWorkspaces(this._workspaces);
+      const ordinaryFaces = extensionThis._getCubeWorkspaces(this._workspaces);
+      const ordinarySet = new Set(ordinaryFaces);
+      const cubeWorkspaces = spread > 0 ? this._workspaces : ordinaryFaces;
       const cubeWorkspaceSet = new Set(cubeWorkspaces);
 
       // Use only the underlying implementation if fewer than two visible cube faces
       // remain.
       const faceCount = cubeWorkspaces.length;
-      if (faceCount <= 1) {
+      if (faceCount <= 1 && !spatial?.active) {
         if (!needsDelegatedState) {
           extensionThis._origUpdateWorkspacesState.apply(this);
         }
@@ -247,7 +226,7 @@ export default class DesktopCube extends Extension {
       // as well...
       // https://gitlab.gnome.org/GNOME/gnome-shell/-/blob/main/js/ui/workspacesView.js#L109
       // https://gitlab.gnome.org/GNOME/gnome-shell/-/blob/main/js/ui/workspacesView.js#L45
-      if ((new Error()).stack.includes('fitModeNotify')) {
+      if (!spatial?.active && (new Error()).stack.includes('fitModeNotify')) {
         return;
       }
 
@@ -273,7 +252,10 @@ export default class DesktopCube extends Extension {
       this._workspaces.forEach(w => {
         if (cubeWorkspaceSet.has(w)) {
           w.show();
+          if (ordinarySet.has(w)) spatial?.restoreFaceOpacity(w);
+          else spatial.revealFace(w, spread);
         } else {
+          spatial?.restoreFaceOpacity(w);
           extensionThis._spatial?.releaseFace(w);
           w.hide();
         }
@@ -297,16 +279,19 @@ export default class DesktopCube extends Extension {
       }
 
       // That's the angle between consecutive workspaces.
-      const faceAngle = extensionThis._getFaceAngle(faceCount);
+      const faceAngle = ordinaryFaces.length > 1 ?
+        extensionThis._getFaceAngle(ordinaryFaces.length) : 0;
 
       // That's the z-distance from the cube faces to the rotation pivot.
-      const centerDepth = extensionThis._getCenterDist(workspaceWidth, faceAngle);
+      const centerDepth = faceAngle > 0 ?
+        extensionThis._getCenterDist(workspaceWidth, faceAngle) : 0;
 
       // Apply vertical rotation if required. This comes from the pitch value of the
       // modified SwipeTracker created by _addOverviewDragGesture() further below.
-      this.pivot_point_z = -centerDepth;
+      this.pivot_point_z = -centerDepth * (1 - spread);
       this.set_pivot_point(0.5, 0.5);
-      this.rotation_angle_x = extensionThis._pitch.value * MAX_VERTICAL_ROTATION;
+      this.rotation_angle_x =
+        extensionThis._pitch.value * MAX_VERTICAL_ROTATION * (1 - spread);
 
       // During rotations, the cube is scaled down and the windows are "exploded". If we
       // are directly facing a cube side, the strengths of both effects are approaching
@@ -315,7 +300,7 @@ export default class DesktopCube extends Extension {
       // effects are stronger.
       const [depthOffset, explode] = extensionThis._getExplodeFactors(
         this._scrollAdjustment.value, extensionThis._pitch.value, centerDepth,
-        this._monitorIndex);
+        this._monitorIndex).map(value => value * (1 - spread));
 
       // Now loop through the visible cube faces and compute the individual rotations.
       cubeWorkspaces.forEach((w, index) => {
@@ -324,11 +309,14 @@ export default class DesktopCube extends Extension {
         // value established by the delegated implementation.
         if (!extensionThis._isVerticalWorkspaceLayout()) {
           w.stateAdjustment.value = overviewMode;
+        } else if (spread > 0) {
+          w.stateAdjustment.value = Util.lerp(w.stateAdjustment.value, 1, spread);
         }
+        if (spatial?.active) w.translation_y = 0;
 
         // Now update the rotation of the cube face. The rotation center is -centerDepth
         // units behind the front face.
-        w.pivot_point_z = -centerDepth;
+        w.pivot_point_z = -centerDepth * (1 - spread);
 
         // Make cube smaller during rotations.
         w.translation_z = -depthOffset;
@@ -344,9 +332,10 @@ export default class DesktopCube extends Extension {
         // This moves next and previous workspaces a bit to the left and right. This
         // ensures that we can actually see them if we look at the cube from the front.
         // The value is set to zero if we have five or more workspaces.
-        if (faceCount <= 4) {
+        if (ordinaryFaces.length <= 4) {
           w.translation_x =
-            dist * overviewMode * extensionThis._settings.get_int('horizontal-stretch');
+            dist * overviewMode * (1 - spread) *
+            extensionThis._settings.get_int('horizontal-stretch');
         } else {
           w.translation_x = 0;
         }
@@ -357,20 +346,21 @@ export default class DesktopCube extends Extension {
         // own the surface behind the cube.
         const opacity = extensionThis._workspaceWallpaperOpacity(dist, overviewMode);
         w._background.set_opacity(opacity);
-        extensionThis._spatial?.presentFace(w, opacity, 0);
+        spatial?.presentFace(w, opacity, spread);
 
         // Update workspace scale only in app grid mode. The 0.94 is supposed to be the
         // same value as the WORKSPACE_INACTIVE_SCALE defined here:
         // https://gitlab.gnome.org/GNOME/gnome-shell/-/blob/main/js/ui/workspacesView.js#L21
         // As this is defined as 'const', we cannot access it here. But the exact value
         // also not really matters...
-        const scale = Util.lerp(1, 0.94, Math.abs(dist) * appDrawerMode);
+        const scale = extensionThis._isVerticalWorkspaceLayout() && spatial?.active ?
+          Util.lerp(w.scale_x, 1, spread) :
+          Util.lerp(1, 0.94, Math.abs(dist) * appDrawerMode);
         w.set_scale(scale, scale);
 
         // Now we add some depth separation between the window clones. If the explode
         // factor becomes too small, the depth sorting becomes non-deterministic.
-        if (explode > 0.001) {
-
+        if (explode > 0.001 || spatial?.active) {
           const sortedActors = w._container.layout_manager._sortedWindows;
 
           // Distribute the window clones translation_z values between zero and
@@ -382,7 +372,7 @@ export default class DesktopCube extends Extension {
           // Now sort the window clones according to the orthogonal distance of the actor
           // planes to the camera. This ensures proper depth sorting among the window
           // clones.
-          if (sortedActors.length > 1) {
+          if (explode > 0.001 && sortedActors.length > 1) {
             extensionThis._depthSortWindowActors(w._container.get_children(),
                                                  this._monitorIndex);
           }
@@ -1397,6 +1387,7 @@ export default class DesktopCube extends Extension {
     this._peerLifecycle = new PeerLifecycle(
       peer,
       () => {
+        this._spatial?.reset();
         this._releaseOwnedAnimation();
         this._restoreWorkspaceSwipeOrientation();
         for (const [target, name, wrapper, original] of this._patchEntries())
@@ -1539,6 +1530,10 @@ export default class DesktopCube extends Extension {
   }
 
   _queueOverviewCubeUpdate() {
+    if (this._spatial?.active) {
+      this._spatial.refresh();
+      return;
+    }
     const display = Main.overview?._overview?.controls?._workspacesDisplay;
     if (display?._overviewAdjustment) {
       display._overviewAdjustment.notify('value');
@@ -1619,8 +1614,9 @@ export default class DesktopCube extends Extension {
   _getAppDrawerMode(workspacesView) {
     // Fit-all is a layout choice, not the app-grid state. V-Shell may leave fit
     // at SINGLE when thumbnails are disabled, even while the app grid is open.
-    return Math.max(workspacesView._fitModeAdjustment.value,
-                    Math.clamp(workspacesView._overviewAdjustment.value - 1, 0, 1));
+    const appGrid = Math.clamp(workspacesView._overviewAdjustment.value - 1, 0, 1);
+    return this._spatial?.active ? appGrid :
+      Math.max(workspacesView._fitModeAdjustment.value, appGrid);
   }
 
   // Returns a value between [0...1] blending between desktop / app drawer mode (0) and
@@ -1634,7 +1630,8 @@ export default class DesktopCube extends Extension {
   // Returns a value between [0...1]. If it's 0, the cube should be unfolded, if it's 1,
   // the cube should be drawn like, well, a cube :).
   _getCubeMode(workspacesView) {
-    return 1 - this._getAppDrawerMode(workspacesView)
+    return (1 - this._getAppDrawerMode(workspacesView)) *
+      (1 - (this._spatial?.progress ?? 0));
   }
 
   // Returns the angle between consecutive workspaces.

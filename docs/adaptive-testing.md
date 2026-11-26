@@ -96,16 +96,32 @@ Checkpoint 3 exercises Overview previews and desktop animation clones separately
 probes force animations on for software-rendered sessions; the sticky probe also
 exercises reduced-motion completion. Inspect `shell.log` as well as assertions.
 
-## Spatial workspace rendering
+## Spatial rendering and transition coverage
 
-GNOME attaches the workspace click action to its full-size preview container.
-DC-A suppresses ordinary picking on a face and its empty preview container when
-the wallpaper reaches zero opacity. Visible previews retain their own input.
-Shell's native window DND uses `PickMode.ALL` and retains the workspace
-delegate. Temporary rounded surfaces fill wallpaper-free spatial destinations
-and are excluded from picking. The existing edge dwell and workspace actors
-are shared by both presentations.
+The Overview click action remains attached to the native preview container.
+DC-A suppresses ordinary picking on a face and its empty preview container
+when the wallpaper reaches zero opacity. Shell DND uses `PickMode.ALL` and
+still resolves the native workspace delegate. Visible previews retain their
+own input. Neutral rounded surfaces fill wallpaper-free spatial destinations
+without adding pickable actors or changing the Shell's background hierarchy.
 
-The native spatial probe checks stage picks with Hide wallpaper and with
-zero custom opacity. It also checks temporary destinations, cancellation and
-real window drops. New native cases are pending execution.
+A mapped St adjustment drives the 250 ms unfold and fold through Shell's
+native fit-single/fit-all allocation path. Actual Overview state stays in
+the window picker. Shell's animation helper accounts for system reduced
+motion and V-Shell's global animation speed. Dynamic workspace collection stays
+blocked until folding completes, and the extra destination fades with progress
+without changing the ordinary cube angle. Overview exit, display changes,
+peer rebuild and disable release the temporary state immediately.
+
+The native spatial probe records per-update progress, fit, projected boxes,
+rotation, depth, wallpaper and surface opacity in `spatial-frames.json`.
+It checks multiple intermediate samples, monotonicity, finite geometry,
+wallpaper visibility and reduced-motion completion. Use both V-Shell
+orientations with thumbnails disabled to exercise the animation speed cases.
+The frame data describes native actors. Pixel-level flashes, theme appearance
+and depth ordering still need visual review of a running compositor.
+These new cases are pending native execution. Prior compatibility results
+above apply to the earlier candidate. Review the light and dark Shell
+palettes, overlapping faces, occupied and empty destinations, multiple
+monitors, and combinations with Blur My Shell and Dash to Dock Adaptive
+during native validation.

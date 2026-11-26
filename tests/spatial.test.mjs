@@ -16,13 +16,41 @@ class Signals {
   connect(name, fn) {const id = this.next++; this.handlers.set(id, {name, fn}); return id;}
   disconnect(id) {assert.ok(this.handlers.delete(id));}
 }
-function fixture() {
+function fixture({animated = false} = {}) {
   const settings = new Signals();
   const values = {'spatial-overview': true, 'spatial-auto-edge': true, 'spatial-edge': 'top', 'spatial-edge-delay-ms': 100};
   settings.get_boolean = key => values[key]; settings.get_string = key => values[key]; settings.get_uint = key => values[key];
   const overview = new Signals(), state = new Signals(), manager = new Signals(); manager.lookup = () => null;
   const layout = new Signals(); layout.monitors = [{x: -1000, y: -800, width: 1000, height: 800}, {x: 0, y: 0, width: 1200, height: 800}];
-  const fit = {value: 0, remove_transition() {}, ease(value) {this.value = value;}};
+  const fit = {value: 0, remove_transition() {}};
+  class Adjustment extends Signals {
+    constructor(params) {
+      super();
+      Object.assign(this, params);
+    }
+    get value() { return this._value; }
+    set value(value) {
+      if (value === this._value) return;
+      this._value = value;
+      for (const {name, fn} of this.handlers.values())
+        if (name === 'notify::value') fn();
+    }
+    remove_transition() { this.transition = null; }
+    ease(target, params) {
+      assert.equal(params.duration, 250);
+      assert.ok(this.actor);
+      this.transition = {from: this.value, target, params};
+      if (!animated) this.advance(1);
+    }
+    advance(fraction) {
+      const transition = this.transition;
+      this.value = transition.from + (transition.target - transition.from) * fraction;
+      if (fraction === 1) {
+        this.transition = null;
+        transition.params.onComplete?.();
+      }
+    }
+  }
   overview._overview = {controls: {_stateAdjustment: state, _workspacesDisplay: {_fitModeAdjustment: fit, queue_relayout() {}}}};
   let blocks = 0, refreshes = 0, next = 1;
   const sources = new Map(), monitors = new Set();
@@ -35,8 +63,8 @@ function fixture() {
   const owner = {_settings: settings, _isAppGridActive: () => false,
     _queueOverviewCubeUpdate() {}, _syncOverviewGestureInput() {}, _refreshEdgeSwitchBarriers() {refreshes++;}};
   const {SpatialOverview} = load('src/SpatialOverview.js', ['SpatialOverview'], {
-    ...policy, Gio: {}, GLib, Main, Clutter: {AnimationMode: {EASE_OUT_QUAD: 0}},
-    St: {ThemeContext: {get_for_stage: () => ({scale_factor: 1})}},
+    ...policy, Gio: {}, GLib, Main, Clutter: {AnimationMode: {EASE_IN_OUT_QUAD: 0}},
+    St: {Adjustment, ThemeContext: {get_for_stage: () => ({scale_factor: 1})}},
     DND: {DragMotionResult: {CONTINUE: 0}, addDragMonitor: m => monitors.add(m), removeDragMonitor: m => assert.ok(monitors.delete(m))},
     global: {stage: {}, workspace_manager: new Signals()},
   });
@@ -78,7 +106,7 @@ test('disabled feature and app grid do not begin; grid entry keeps its fit-all s
   const f = fixture();f.values['spatial-overview'] = false;f.spatial.begin({});assert.equal(f.spatial.dragging, false);
   f.values['spatial-overview'] = true;f.owner._isAppGridActive = () => true;f.spatial.begin({});assert.equal(f.spatial.dragging, false);
   f.owner._isAppGridActive = () => false;f.spatial.begin({});f.spatial.show(0);
-  f.owner._isAppGridActive = () => true;f.spatial.end();f.fire();assert.equal(f.fit.value, 1);f.spatial.destroy();
+  f.owner._isAppGridActive = () => true;f.spatial.reset();assert.equal(f.fit.value, 1);f.spatial.destroy();
 });
 test('idle app-grid notifications do not recursively request more overview updates', () => {
   const f = fixture();let updates = 0;
@@ -94,7 +122,7 @@ test('secondary monitor fit bounds and a V-Shell app-grid fit policy are restore
   Object.assign(f.display, display);
   f.spatial.begin({});f.spatial.show(1);
   assert.equal(secondary.upper, 1);assert.equal(secondary.value, 1);
-  f.owner._isAppGridActive = () => true;f.spatial.end();f.fire();
+  f.owner._isAppGridActive = () => true;f.spatial.reset();
   assert.equal(f.fit.value, 0);assert.equal(secondary.value, 0);assert.equal(secondary.upper, 0);
   f.spatial.destroy();
 });
@@ -142,4 +170,30 @@ test('sticky presentation chooses exactly the active face without changing membe
   for(const active of [0,1,2])assert.deepEqual([0,1,2].filter(i=>stickyOnFace(true,i,active)),[active]);
   assert.equal(stickyOnFace(false,1,0),true);
   assert.equal(stickyOnFace(true,null,0),true);
+});
+
+test('a new drag reverses folding from its current value and releases every lease', () => {
+  const f = fixture({animated: true});
+  const {spatial} = f;
+  spatial.begin({});
+  spatial.show(1);
+  spatial._spread.advance(0.6);
+  assert.equal(f.fit.value, 0.6);
+  spatial.end();
+  f.fire();
+  spatial._spread.advance(0.5);
+  assert.equal(f.fit.value, 0.3);
+  spatial.begin({});
+  spatial.show(1);
+  assert.equal(spatial._spread.transition.from, 0.3);
+  assert.equal(f.blocks(), 1);
+  spatial._spread.advance(1);
+  spatial.end();
+  f.fire();
+  spatial._spread.advance(1);
+  assert.equal(f.fit.value, 0);
+  assert.equal(f.blocks(), 0);
+  assert.equal(f.monitors.size, 0);
+  assert.equal(spatial.active, false);
+  spatial.destroy();
 });
