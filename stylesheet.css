@@ -18,3 +18,12 @@ the background panorama becomes visible.
 .desktop-cube-panorama-enabled .workspace-animation {
     background-color: transparent;
 }
+/*
+ * Spatial destinations use a low-contrast neutral surface that works over
+ * both light and dark Overview backgrounds. The workspace owns input.
+ */
+.desktop-cube-spatial-surface {
+    background-color: rgba(128, 128, 128, 0.22);
+    border: 1px solid rgba(128, 128, 128, 0.40);
+    border-radius: 16px;
+}

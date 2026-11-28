@@ -7,7 +7,7 @@ import test from 'node:test';
 
 function load(file, names, globals = {}) {
   const code = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')
-    .replace(/^import .*;$/gm, '').replace(/export (class|function|const)/g, '$1');
+    .replace(/^import .*;$/gm, '').replace(/export (class|function|const|var)/g, '$1');
   return vm.runInNewContext(`(()=>{${code}; return {${names.join(',')}};})()`, globals);
 }
 const policy = load('src/spatialPolicy.js', ['SIDES', 'oppositeSide', 'atEdge']);
@@ -15,14 +15,46 @@ class Signals {
   handlers = new Map(); next = 1;
   connect(name, fn) {const id = this.next++; this.handlers.set(id, {name, fn}); return id;}
   disconnect(id) {assert.ok(this.handlers.delete(id));}
+  emit(name, ...args) {
+    for (const {name: signal, fn} of [...this.handlers.values()])
+      if (signal === name) fn(this, ...args);
+  }
 }
-function fixture() {
+function fixture({animated = false} = {}) {
   const settings = new Signals();
   const values = {'spatial-overview': true, 'spatial-auto-edge': true, 'spatial-edge': 'top', 'spatial-edge-delay-ms': 100};
   settings.get_boolean = key => values[key]; settings.get_string = key => values[key]; settings.get_uint = key => values[key];
   const overview = new Signals(), state = new Signals(), manager = new Signals(); manager.lookup = () => null;
   const layout = new Signals(); layout.monitors = [{x: -1000, y: -800, width: 1000, height: 800}, {x: 0, y: 0, width: 1200, height: 800}];
-  const fit = {value: 0, remove_transition() {}, ease(value) {this.value = value;}};
+  const fit = {value: 0, remove_transition() {}};
+  class Adjustment extends Signals {
+    constructor(params) {
+      super();
+      Object.assign(this, params);
+    }
+    get value() { return this._value; }
+    set value(value) {
+      if (value === this._value) return;
+      this._value = value;
+      for (const {name, fn} of this.handlers.values())
+        if (name === 'notify::value') fn();
+    }
+    remove_transition() { this.transition = null; }
+    ease(target, params) {
+      assert.equal(params.duration, 250);
+      assert.ok(this.actor);
+      this.transition = {from: this.value, target, params};
+      if (!animated) this.advance(1);
+    }
+    advance(fraction) {
+      const transition = this.transition;
+      this.value = transition.from + (transition.target - transition.from) * fraction;
+      if (fraction === 1) {
+        this.transition = null;
+        transition.params.onComplete?.();
+      }
+    }
+  }
   overview._overview = {controls: {_stateAdjustment: state, _workspacesDisplay: {_fitModeAdjustment: fit, queue_relayout() {}}}};
   let blocks = 0, refreshes = 0, next = 1;
   const sources = new Map(), monitors = new Set();
@@ -35,14 +67,18 @@ function fixture() {
   const owner = {_settings: settings, _isAppGridActive: () => false,
     _queueOverviewCubeUpdate() {}, _syncOverviewGestureInput() {}, _refreshEdgeSwitchBarriers() {refreshes++;}};
   const {SpatialOverview} = load('src/SpatialOverview.js', ['SpatialOverview'], {
-    ...policy, Gio: {}, GLib, Main, Clutter: {AnimationMode: {EASE_OUT_QUAD: 0}},
-    St: {ThemeContext: {get_for_stage: () => ({scale_factor: 1})}},
+    ...policy, Gio: {}, GLib, Main,
+    Clutter: {AnimationMode: {EASE_IN_OUT_QUAD: 0}, Clone: class {
+      constructor(params) { Object.assign(this, params); }
+    }},
+    Shell: {util_set_hidden_from_pick(actor, hidden) { actor.hiddenFromPick = hidden; }},
+    St: {Adjustment, ThemeContext: {get_for_stage: () => ({scale_factor: 1})}},
     DND: {DragMotionResult: {CONTINUE: 0}, addDragMonitor: m => monitors.add(m), removeDragMonitor: m => assert.ok(monitors.delete(m))},
     global: {stage: {}, workspace_manager: new Signals()},
   });
   const spatial = new SpatialOverview(owner);
   const fire = () => {const [id, fn] = sources.entries().next().value; sources.delete(id); fn();};
-  return {spatial, owner, settings, values, fit, display: overview._overview.controls._workspacesDisplay, layout, manager, sources, monitors, fire, blocks: () => blocks, refreshes: () => refreshes};
+  return {spatial, owner, settings, values, fit, overview, display: overview._overview.controls._workspacesDisplay, layout, manager, sources, monitors, fire, blocks: () => blocks, refreshes: () => refreshes};
 }
 test('opposite edges and negative/offset monitor boundaries are correct', () => {
   for (const [side, result] of [['top','bottom'],['right','left'],['bottom','top'],['left','right']]) assert.equal(policy.oppositeSide(side), result);
@@ -78,7 +114,7 @@ test('disabled feature and app grid do not begin; grid entry keeps its fit-all s
   const f = fixture();f.values['spatial-overview'] = false;f.spatial.begin({});assert.equal(f.spatial.dragging, false);
   f.values['spatial-overview'] = true;f.owner._isAppGridActive = () => true;f.spatial.begin({});assert.equal(f.spatial.dragging, false);
   f.owner._isAppGridActive = () => false;f.spatial.begin({});f.spatial.show(0);
-  f.owner._isAppGridActive = () => true;f.spatial.end();f.fire();assert.equal(f.fit.value, 1);f.spatial.destroy();
+  f.owner._isAppGridActive = () => true;f.spatial.reset();assert.equal(f.fit.value, 1);f.spatial.destroy();
 });
 test('idle app-grid notifications do not recursively request more overview updates', () => {
   const f = fixture();let updates = 0;
@@ -94,7 +130,142 @@ test('secondary monitor fit bounds and a V-Shell app-grid fit policy are restore
   Object.assign(f.display, display);
   f.spatial.begin({});f.spatial.show(1);
   assert.equal(secondary.upper, 1);assert.equal(secondary.value, 1);
-  f.owner._isAppGridActive = () => true;f.spatial.end();f.fire();
+  f.owner._isAppGridActive = () => true;f.spatial.reset();
   assert.equal(f.fit.value, 0);assert.equal(secondary.value, 0);assert.equal(secondary.upper, 0);
+  f.spatial.destroy();
+});
+
+test('peer lifecycle brackets nested rebuilds and restores inherited methods', () => {
+  const {PeerLifecycle} = load('src/PeerLifecycle.js', ['PeerLifecycle']);
+  const events = [];
+  class Peer {
+    _updateOverrides() { events.push('update'); this._repairOverrides(); }
+    _repairOverrides() { events.push('repair'); }
+    disable() { events.push('disable'); }
+  }
+  const peer = new Peer(), original = peer._updateOverrides;
+  const bridge = new PeerLifecycle(peer, n => events.push(`before:${n}`), n => events.push(`after:${n}`));
+  peer._updateOverrides();
+  assert.deepEqual(events, ['before:_updateOverrides','update','repair','after:_updateOverrides']);
+  const retained = peer._updateOverrides;
+  bridge.destroy();
+  assert.equal(peer._updateOverrides, original);
+  assert.equal(Object.hasOwn(peer,'_updateOverrides'), false);
+  events.length = 0;retained.call(peer);
+  assert.deepEqual(events,['update','repair']);
+});
+
+test('effective workspace policy never writes settings and restores local ownership', () => {
+  const {WorkspacePolicy}=load('src/WorkspacePolicy.js',['WorkspacePolicy']);
+  const local=new Signals(), peer=new Signals();let changes=0;
+  local.get_boolean=k=>k==='hide-empty-workspace';
+  peer.get_boolean=k=>k==='ws-switcher-wraparound';
+  const policy=new WorkspacePolicy(local,()=>changes++);
+  assert.equal(policy.get('hide-empty-workspace'),true);
+  policy.setPeer(peer);
+  assert.equal(policy.owned,true);
+  assert.equal(policy.get('hide-empty-workspace'),false);
+  assert.equal(policy.get('allow-workspace-looping'),true);
+  assert.equal(peer.handlers.size,2);
+  policy.setPeer(null);
+  assert.equal(peer.handlers.size,0);
+  assert.equal(policy.get('hide-empty-workspace'),true);
+  policy.destroy();assert.equal(changes,2);
+});
+
+test('sticky presentation chooses exactly the active face without changing membership', () => {
+  const {stickyOnFace}=load('src/StickyPresentation.js',['stickyOnFace']);
+  for(const active of [0,1,2])assert.deepEqual([0,1,2].filter(i=>stickyOnFace(true,i,active)),[active]);
+  assert.equal(stickyOnFace(false,1,0),true);
+  assert.equal(stickyOnFace(true,null,0),true);
+});
+
+test('a new drag reverses folding from its current value and releases every lease', () => {
+  const f = fixture({animated: true});
+  const {spatial} = f;
+  spatial.begin({});
+  spatial.show(1);
+  spatial._spread.advance(0.6);
+  assert.equal(f.fit.value, 0.6);
+  spatial.end();
+  f.fire();
+  spatial._spread.advance(0.5);
+  assert.equal(f.fit.value, 0.3);
+  spatial.begin({});
+  spatial.show(1);
+  assert.equal(spatial._spread.transition.from, 0.3);
+  assert.equal(f.blocks(), 1);
+  spatial._spread.advance(1);
+  spatial.end();
+  f.fire();
+  spatial._spread.advance(1);
+  assert.equal(f.fit.value, 0);
+  assert.equal(f.blocks(), 0);
+  assert.equal(f.monitors.size, 0);
+  assert.equal(spatial.active, false);
+  spatial.destroy();
+});
+
+test('carousel accepts bare Overview workspace surfaces without picking windows or controls', () => {
+  class Workspace {}
+  const box = parent => ({get_parent: () => parent});
+  const workspace = new Workspace();
+  const group = box(null);
+  const background = box(workspace);
+  const container = box(workspace);
+  const window = box(container);
+  const search = box(null);
+  const view = box(null);
+  const secondary = box(null);
+  const display = Object.assign(box(null), {_workspacesViews: [view, {_workspacesView: secondary}]});
+  const controls = Object.assign(box(null), {_workspacesDisplay: display});
+  const overview = Object.assign(box(group), {controls});
+  const {isOverviewDragSource} = load('src/DragGesture.js', ['isOverviewDragSource'], {
+    Workspace, GObject: {
+      Object: class {},
+      ParamSpec: {double() {}, boolean() {}}, ParamFlags: {},
+      registerClass: (_props, klass) => klass,
+    },
+  });
+  for (const source of [group, background, container, display, view, secondary])
+    assert.equal(isOverviewDragSource(source, group, overview), true);
+  for (const source of [window, search])
+    assert.ok(!isOverviewDragSource(source, group, overview));
+});
+
+test('spatial cancellation leaves the drag source allocated through native snapback', () => {
+  const f = fixture();
+  const window = {};
+  const preview = Object.assign(new Signals(), {
+    metaWindow: window, inDrag: true, opacity: 190,
+    get_transformed_size: () => [220, 130],
+  });
+  preview._delegate = preview;
+  f.display._workspacesViews = [{_workspaces: [{_windows: [preview]}]}];
+  f.overview.emit('window-drag-begin', window);
+  assert.equal(preview.getDragActorSource(), preview);
+  const clone = preview.getDragActor();
+  assert.equal(clone.source, preview);
+  assert.equal(clone.width, 220);
+  assert.equal(preview.opacity, 0);
+  assert.equal(preview.hiddenFromPick, true);
+  preview.opacity = 210;
+  preview.emit('notify::opacity');
+  assert.equal(preview.opacity, 0);
+  // The simulated view only supplies a native preview and its membership.
+  f.display._workspacesViews = [];
+  f.spatial.show(0);
+  f.overview.emit('window-drag-cancelled', window);
+  assert.equal(f.spatial.active, true);
+  assert.equal(f.sources.size, 0);
+  assert.equal(preview.opacity, 0);
+  f.overview.emit('window-drag-end', window);
+  assert.equal(preview.opacity, 210);
+  assert.equal(preview.hiddenFromPick, false);
+  assert.equal(preview.handlers.size, 0);
+  assert.equal(preview.getDragActor, undefined);
+  assert.equal(preview.getDragActorSource, undefined);
+  f.fire();
+  assert.equal(f.spatial.active, false);
   f.spatial.destroy();
 });
