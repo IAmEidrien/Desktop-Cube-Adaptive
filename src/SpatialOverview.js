@@ -143,7 +143,7 @@ export class SpatialOverview {
   _keepDragPreviewInLayout(window) {
     const display = Main.overview._overview.controls._workspacesDisplay;
     for (const outer of display._workspacesViews ?? []) {
-      const view = outer._workspacesView ?? outer;
+      const view       = outer._workspacesView ?? outer;
       const workspaces = view._workspaces ?? (view._workspace ? [view._workspace] : []);
       for (const workspace of workspaces) {
         const preview = workspace._windows.find(w => w.metaWindow === window && w.inDrag);
@@ -154,47 +154,48 @@ export class SpatialOverview {
         // GNOME otherwise reparents the very actor WorkspaceLayout still
         // allocates. Give native DND a separate actor and keep its source
         // available for geometry, including when it has to snap back.
-        const saved = {preview, opacity: null};
+        const saved     = {preview, opacity: null};
         saved.dragActor = () => {
           const [width, height] = preview.get_transformed_size();
-          const clone = new Clutter.Clone({
+          const clone           = new Clutter.Clone({
             source: preview,
             width: Number.isFinite(width) && width > 0 ? width : preview.width,
             height: Number.isFinite(height) && height > 0 ? height : preview.height,
-          });
-          saved.opacity = preview.opacity;
-          saved.opacityChanged = preview.connect('notify::opacity', () => {
+                    });
+          saved.opacity         = preview.opacity;
+          saved.opacityChanged  = preview.connect('notify::opacity', () => {
             // The layout can change opacity while animating a minimized preview.
             if (preview.opacity !== 0) {
-              saved.opacity = preview.opacity;
+              saved.opacity   = preview.opacity;
               preview.opacity = 0;
             }
           });
-          preview.opacity = 0;
+          preview.opacity       = 0;
           Shell.util_set_hidden_from_pick(preview, true);
           return clone;
         };
-        saved.dragSource = () => preview;
-        saved.destroy = preview.connect('destroy', () => {
+        saved.dragSource = ()      => preview;
+        saved.destroy               = preview.connect('destroy', () => {
           if (this._dragPreview === saved) this._dragPreview = null;
         });
-        preview.getDragActor = saved.dragActor;
-        preview.getDragActorSource = saved.dragSource;
-        this._dragPreview = saved;
+        preview.getDragActor        = saved.dragActor;
+        preview.getDragActorSource  = saved.dragSource;
+        this._dragPreview           = saved;
         return;
       }
     }
   }
 
   _restoreDragPreview() {
-    const saved = this._dragPreview;
+    const saved       = this._dragPreview;
     this._dragPreview = null;
     if (!saved || saved.preview._destroyed) return;
 
     const {preview, opacity} = saved;
     preview.disconnect(saved.destroy);
     if (preview.getDragActor === saved.dragActor) delete preview.getDragActor;
-    if (preview.getDragActorSource === saved.dragSource) delete preview.getDragActorSource;
+    if (preview.getDragActorSource === saved.dragSource)
+      delete preview.getDragActorSource;
     if (opacity !== null) {
       preview.disconnect(saved.opacityChanged);
       if (preview.opacity === 0) preview.opacity = opacity;

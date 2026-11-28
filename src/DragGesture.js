@@ -53,8 +53,8 @@ export function isOverviewDragSource(source, group, overview) {
   const controls = overview.controls;
   const display  = controls._workspacesDisplay;
   return source === overview || source === controls || source === display ||
-    display._workspacesViews?.some(view => source === view ||
-                                   source === view._workspacesView);
+    display._workspacesViews?.some(view =>
+                                     source === view || source === view._workspacesView);
 }
 
 // clang-format off

@@ -335,18 +335,19 @@ export default class Probe extends Extension {
       global.get_current_time());
     window.change_workspace(global.workspace_manager.get_workspace_by_index(0));
     await wait(800);
-    const monitor = Main.layoutManager.primaryMonitor;
+    const monitor  = Main.layoutManager.primaryMonitor;
     const controls = Main.overview._overview.controls;
-    const press = () => pointer.notify_button(GLib.get_monotonic_time(), 1,
-                                              Clutter.ButtonState.PRESSED);
-    const release = () => pointer.notify_button(GLib.get_monotonic_time(), 1,
-                                                Clutter.ButtonState.RELEASED);
+    const press    = () =>
+      pointer.notify_button(GLib.get_monotonic_time(), 1, Clutter.ButtonState.PRESSED);
+    const release = () =>
+      pointer.notify_button(GLib.get_monotonic_time(), 1, Clutter.ButtonState.RELEASED);
     settings.set_boolean('enable-overview-dragging', true);
     settings.set_boolean('hide-wallpaper', true);
     await wait(250);
     let emptyPoint;
     const surfaces = new Set([display, controls, Main.overview._overview, ...views()]);
-    for (let y = monitor.y + 80; !emptyPoint && y < monitor.y + monitor.height - 80; y += 24) {
+    for (let y = monitor.y + 80; !emptyPoint && y < monitor.y + monitor.height - 80;
+         y += 24) {
       for (let x = monitor.x + 80; x < monitor.x + monitor.width - 80; x += 24) {
         const raw = global.stage.get_actor_at_pos(Clutter.PickMode.ALL, x, y);
         const hit = global.stage.get_actor_at_pos(Clutter.PickMode.REACTIVE, x, y);
@@ -368,13 +369,14 @@ export default class Probe extends Extension {
     release();
     await wait(600);
     settings.set_boolean('hide-wallpaper', false);
-    global.workspace_manager.get_workspace_by_index(0).activate(global.get_current_time());
+    global.workspace_manager.get_workspace_by_index(0).activate(
+      global.get_current_time());
     await wait(600);
 
     const beginNativeDrag = async () => {
-      const preview = workspaces()[0]._windows.find(w => w.metaWindow === window);
-      const parent = preview.get_parent();
-      const [x, y] = preview.get_transformed_position();
+      const preview         = workspaces()[0]._windows.find(w => w.metaWindow === window);
+      const parent          = preview.get_parent();
+      const [x, y]          = preview.get_transformed_position();
       const [width, height] = preview.get_transformed_size();
       move(x + width / 2, y + height / 2);
       await wait(150);
@@ -393,9 +395,9 @@ export default class Probe extends Extension {
             'spatial drag leaves its source in the workspace layout');
       return preview;
     };
-    const source = await beginNativeDrag();
+    const source               = await beginNativeDrag();
     const [restoreX, restoreY] = source._draggable._getRestoreLocation();
-    const [sourceX, sourceY] = source.get_transformed_position();
+    const [sourceX, sourceY]   = source.get_transformed_position();
     check(Math.abs(restoreX - sourceX) < 1 && Math.abs(restoreY - sourceY) < 1,
           'native snapback targets the currently allocated preview');
     const keyboard =
