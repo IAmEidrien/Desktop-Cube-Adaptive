@@ -31,7 +31,9 @@ export class SpatialOverview {
     this._connect(Main.overview, 'window-drag-begin',
                   (_overview, window) => this.begin(window));
     this._connect(Main.overview, 'window-drag-end', () => this.end());
-    this._connect(Main.overview, 'window-drag-cancelled', () => this.end());
+    // Native DND emits drag-end after its snapback animation. Keep the
+    // expanded layout in place until the drag actor reaches its source.
+    this._connect(Main.overview, 'window-drag-cancelled', () => this._cancelEdge());
     this._connect(Main.overview, 'hiding', () => this.reset());
     this._connect(Main.overview, 'hidden', () => this._releaseFaces());
     this._connect(Main.layoutManager, 'monitors-changed', () => this.reset());
@@ -121,10 +123,12 @@ export class SpatialOverview {
     if (this._destroyed || !this._settings.get_boolean('spatial-overview') ||
         this._owner._isAppGridActive())
       return;
+    this._restoreDragPreview();
     this._stopDrag();
     if (this._engaged && this._target !== 0) this._animate(0);
     this._dragging = true;
     this._window   = window;
+    this._keepDragPreviewInLayout(window);
     this._owner._syncOverviewGestureInput();
     this._owner._refreshEdgeSwitchBarriers?.();
     this._monitor = {
@@ -134,6 +138,68 @@ export class SpatialOverview {
       },
     };
     DND.addDragMonitor(this._monitor);
+  }
+
+  _keepDragPreviewInLayout(window) {
+    const display = Main.overview._overview.controls._workspacesDisplay;
+    for (const outer of display._workspacesViews ?? []) {
+      const view = outer._workspacesView ?? outer;
+      const workspaces = view._workspaces ?? (view._workspace ? [view._workspace] : []);
+      for (const workspace of workspaces) {
+        const preview = workspace._windows.find(w => w.metaWindow === window && w.inDrag);
+        if (!preview || preview._delegate !== preview || preview.getDragActor ||
+            preview.getDragActorSource)
+          continue;
+
+        // GNOME otherwise reparents the very actor WorkspaceLayout still
+        // allocates. Give native DND a separate actor and keep its source
+        // available for geometry, including when it has to snap back.
+        const saved = {preview, opacity: null};
+        saved.dragActor = () => {
+          const [width, height] = preview.get_transformed_size();
+          const clone = new Clutter.Clone({
+            source: preview,
+            width: Number.isFinite(width) && width > 0 ? width : preview.width,
+            height: Number.isFinite(height) && height > 0 ? height : preview.height,
+          });
+          saved.opacity = preview.opacity;
+          saved.opacityChanged = preview.connect('notify::opacity', () => {
+            // The layout can change opacity while animating a minimized preview.
+            if (preview.opacity !== 0) {
+              saved.opacity = preview.opacity;
+              preview.opacity = 0;
+            }
+          });
+          preview.opacity = 0;
+          Shell.util_set_hidden_from_pick(preview, true);
+          return clone;
+        };
+        saved.dragSource = () => preview;
+        saved.destroy = preview.connect('destroy', () => {
+          if (this._dragPreview === saved) this._dragPreview = null;
+        });
+        preview.getDragActor = saved.dragActor;
+        preview.getDragActorSource = saved.dragSource;
+        this._dragPreview = saved;
+        return;
+      }
+    }
+  }
+
+  _restoreDragPreview() {
+    const saved = this._dragPreview;
+    this._dragPreview = null;
+    if (!saved || saved.preview._destroyed) return;
+
+    const {preview, opacity} = saved;
+    preview.disconnect(saved.destroy);
+    if (preview.getDragActor === saved.dragActor) delete preview.getDragActor;
+    if (preview.getDragActorSource === saved.dragSource) delete preview.getDragActorSource;
+    if (opacity !== null) {
+      preview.disconnect(saved.opacityChanged);
+      if (preview.opacity === 0) preview.opacity = opacity;
+      Shell.util_set_hidden_from_pick(preview, false);
+    }
   }
 
   motion(x, y) {
@@ -316,6 +382,7 @@ export class SpatialOverview {
   }
 
   end() {
+    this._restoreDragPreview();
     if (!this._dragging && !this._edgeTimer) return;
     this._stopDrag();
     if (!this._engaged) {
@@ -370,6 +437,7 @@ export class SpatialOverview {
   }
 
   reset() {
+    this._restoreDragPreview();
     this._stopDrag();
     this._target = null;
     this._spread?.remove_transition('value');

@@ -7,7 +7,7 @@ import test from 'node:test';
 
 function load(file, names, globals = {}) {
   const code = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')
-    .replace(/^import .*;$/gm, '').replace(/export (class|function|const)/g, '$1');
+    .replace(/^import .*;$/gm, '').replace(/export (class|function|const|var)/g, '$1');
   return vm.runInNewContext(`(()=>{${code}; return {${names.join(',')}};})()`, globals);
 }
 const policy = load('src/spatialPolicy.js', ['SIDES', 'oppositeSide', 'atEdge']);
@@ -15,6 +15,10 @@ class Signals {
   handlers = new Map(); next = 1;
   connect(name, fn) {const id = this.next++; this.handlers.set(id, {name, fn}); return id;}
   disconnect(id) {assert.ok(this.handlers.delete(id));}
+  emit(name, ...args) {
+    for (const {name: signal, fn} of [...this.handlers.values()])
+      if (signal === name) fn(this, ...args);
+  }
 }
 function fixture({animated = false} = {}) {
   const settings = new Signals();
@@ -63,14 +67,18 @@ function fixture({animated = false} = {}) {
   const owner = {_settings: settings, _isAppGridActive: () => false,
     _queueOverviewCubeUpdate() {}, _syncOverviewGestureInput() {}, _refreshEdgeSwitchBarriers() {refreshes++;}};
   const {SpatialOverview} = load('src/SpatialOverview.js', ['SpatialOverview'], {
-    ...policy, Gio: {}, GLib, Main, Clutter: {AnimationMode: {EASE_IN_OUT_QUAD: 0}},
+    ...policy, Gio: {}, GLib, Main,
+    Clutter: {AnimationMode: {EASE_IN_OUT_QUAD: 0}, Clone: class {
+      constructor(params) { Object.assign(this, params); }
+    }},
+    Shell: {util_set_hidden_from_pick(actor, hidden) { actor.hiddenFromPick = hidden; }},
     St: {Adjustment, ThemeContext: {get_for_stage: () => ({scale_factor: 1})}},
     DND: {DragMotionResult: {CONTINUE: 0}, addDragMonitor: m => monitors.add(m), removeDragMonitor: m => assert.ok(monitors.delete(m))},
     global: {stage: {}, workspace_manager: new Signals()},
   });
   const spatial = new SpatialOverview(owner);
   const fire = () => {const [id, fn] = sources.entries().next().value; sources.delete(id); fn();};
-  return {spatial, owner, settings, values, fit, display: overview._overview.controls._workspacesDisplay, layout, manager, sources, monitors, fire, blocks: () => blocks, refreshes: () => refreshes};
+  return {spatial, owner, settings, values, fit, overview, display: overview._overview.controls._workspacesDisplay, layout, manager, sources, monitors, fire, blocks: () => blocks, refreshes: () => refreshes};
 }
 test('opposite edges and negative/offset monitor boundaries are correct', () => {
   for (const [side, result] of [['top','bottom'],['right','left'],['bottom','top'],['left','right']]) assert.equal(policy.oppositeSide(side), result);
@@ -196,4 +204,68 @@ test('a new drag reverses folding from its current value and releases every leas
   assert.equal(f.monitors.size, 0);
   assert.equal(spatial.active, false);
   spatial.destroy();
+});
+
+test('carousel accepts bare Overview workspace surfaces without picking windows or controls', () => {
+  class Workspace {}
+  const box = parent => ({get_parent: () => parent});
+  const workspace = new Workspace();
+  const group = box(null);
+  const background = box(workspace);
+  const container = box(workspace);
+  const window = box(container);
+  const search = box(null);
+  const view = box(null);
+  const secondary = box(null);
+  const display = Object.assign(box(null), {_workspacesViews: [view, {_workspacesView: secondary}]});
+  const controls = Object.assign(box(null), {_workspacesDisplay: display});
+  const overview = Object.assign(box(group), {controls});
+  const {isOverviewDragSource} = load('src/DragGesture.js', ['isOverviewDragSource'], {
+    Workspace, GObject: {
+      Object: class {},
+      ParamSpec: {double() {}, boolean() {}}, ParamFlags: {},
+      registerClass: (_props, klass) => klass,
+    },
+  });
+  for (const source of [group, background, container, display, view, secondary])
+    assert.equal(isOverviewDragSource(source, group, overview), true);
+  for (const source of [window, search])
+    assert.ok(!isOverviewDragSource(source, group, overview));
+});
+
+test('spatial cancellation leaves the drag source allocated through native snapback', () => {
+  const f = fixture();
+  const window = {};
+  const preview = Object.assign(new Signals(), {
+    metaWindow: window, inDrag: true, opacity: 190,
+    get_transformed_size: () => [220, 130],
+  });
+  preview._delegate = preview;
+  f.display._workspacesViews = [{_workspaces: [{_windows: [preview]}]}];
+  f.overview.emit('window-drag-begin', window);
+  assert.equal(preview.getDragActorSource(), preview);
+  const clone = preview.getDragActor();
+  assert.equal(clone.source, preview);
+  assert.equal(clone.width, 220);
+  assert.equal(preview.opacity, 0);
+  assert.equal(preview.hiddenFromPick, true);
+  preview.opacity = 210;
+  preview.emit('notify::opacity');
+  assert.equal(preview.opacity, 0);
+  // The simulated view only supplies a native preview and its membership.
+  f.display._workspacesViews = [];
+  f.spatial.show(0);
+  f.overview.emit('window-drag-cancelled', window);
+  assert.equal(f.spatial.active, true);
+  assert.equal(f.sources.size, 0);
+  assert.equal(preview.opacity, 0);
+  f.overview.emit('window-drag-end', window);
+  assert.equal(preview.opacity, 210);
+  assert.equal(preview.hiddenFromPick, false);
+  assert.equal(preview.handlers.size, 0);
+  assert.equal(preview.getDragActor, undefined);
+  assert.equal(preview.getDragActorSource, undefined);
+  f.fire();
+  assert.equal(f.spatial.active, false);
+  f.spatial.destroy();
 });

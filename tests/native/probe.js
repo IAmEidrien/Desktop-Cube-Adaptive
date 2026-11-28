@@ -335,21 +335,83 @@ export default class Probe extends Extension {
       global.get_current_time());
     window.change_workspace(global.workspace_manager.get_workspace_by_index(0));
     await wait(800);
-    const source        = workspaces()[0]._windows.find(w => w.metaWindow === window);
-    const [sx, sy]      = source.get_transformed_position(),
-               [sw, sh] = source.get_transformed_size();
-    move(sx + sw / 2, sy + sh / 2);
+    const monitor = Main.layoutManager.primaryMonitor;
+    const controls = Main.overview._overview.controls;
+    const press = () => pointer.notify_button(GLib.get_monotonic_time(), 1,
+                                              Clutter.ButtonState.PRESSED);
+    const release = () => pointer.notify_button(GLib.get_monotonic_time(), 1,
+                                                Clutter.ButtonState.RELEASED);
+    settings.set_boolean('enable-overview-dragging', true);
+    settings.set_boolean('hide-wallpaper', true);
+    await wait(250);
+    let emptyPoint;
+    const surfaces = new Set([display, controls, Main.overview._overview, ...views()]);
+    for (let y = monitor.y + 80; !emptyPoint && y < monitor.y + monitor.height - 80; y += 24) {
+      for (let x = monitor.x + 80; x < monitor.x + monitor.width - 80; x += 24) {
+        const raw = global.stage.get_actor_at_pos(Clutter.PickMode.ALL, x, y);
+        const hit = global.stage.get_actor_at_pos(Clutter.PickMode.REACTIVE, x, y);
+        if (workspaceOf(raw)?._background.opacity === 0 && surfaces.has(hit)) {
+          emptyPoint = [x, y];
+          break;
+        }
+      }
+    }
+    check(!!emptyPoint, 'transparent face falls through to the Overview surface');
+    move(...emptyPoint);
     await wait(150);
-    move(sx + sw / 2, sy + sh / 2);
-    await wait(150);
-    pointer.notify_button(GLib.get_monotonic_time(), 1, Clutter.ButtonState.PRESSED);
+    press();
     await wait(100);
-    move(sx + sw / 2 + 55, sy + sh / 2 + 35);
-    await wait(350);
-    check(spatial.dragging, 'real pointer drag begins spatial tracking');
-    move(Main.layoutManager.primaryMonitor.width / 2, 1);
-    await wait(400);
-    check(spatial.active, 'real pointer reaches activation edge');
+    move(emptyPoint[0] - 60, emptyPoint[1]);
+    await wait(150);
+    check(cube._overviewDragGesture.gesture._state === 2,
+          'real pointer starts carousel drag over wallpaper-free backdrop');
+    release();
+    await wait(600);
+    settings.set_boolean('hide-wallpaper', false);
+    global.workspace_manager.get_workspace_by_index(0).activate(global.get_current_time());
+    await wait(600);
+
+    const beginNativeDrag = async () => {
+      const preview = workspaces()[0]._windows.find(w => w.metaWindow === window);
+      const parent = preview.get_parent();
+      const [x, y] = preview.get_transformed_position();
+      const [width, height] = preview.get_transformed_size();
+      move(x + width / 2, y + height / 2);
+      await wait(150);
+      move(x + width / 2, y + height / 2);
+      await wait(150);
+      press();
+      await wait(100);
+      move(x + width / 2 + 55, y + height / 2 + 35);
+      await wait(350);
+      check(spatial.dragging, 'real pointer drag begins spatial tracking');
+      move(monitor.x + monitor.width / 2, monitor.y + 1);
+      await wait(400);
+      check(spatial.active, 'real pointer reaches activation edge');
+      check(preview.get_parent() === parent && preview.opacity === 0 &&
+              preview._draggable._dragActor !== preview,
+            'spatial drag leaves its source in the workspace layout');
+      return preview;
+    };
+    const source = await beginNativeDrag();
+    const [restoreX, restoreY] = source._draggable._getRestoreLocation();
+    const [sourceX, sourceY] = source.get_transformed_position();
+    check(Math.abs(restoreX - sourceX) < 1 && Math.abs(restoreY - sourceY) < 1,
+          'native snapback targets the currently allocated preview');
+    const keyboard =
+      (Clutter.get_default_backend?.() ?? global.stage.get_context().get_backend())
+        .get_default_seat()
+        .create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
+    keyboard.notify_key(GLib.get_monotonic_time(), 1, Clutter.KeyState.PRESSED);
+    keyboard.notify_key(GLib.get_monotonic_time(), 1, Clutter.KeyState.RELEASED);
+    release();
+    await wait(900);
+    check(!spatial.active && !source.inDrag && source.opacity > 0 &&
+            source.get_parent() === workspaces()[0]._container &&
+            window.get_workspace().index() === 0,
+          'cancelling restores the original preview without moving the window');
+
+    await beginNativeDrag();
     const destination   = workspaces()[4];
     const [tx, ty]      = destination.get_transformed_position(),
                [tw, th] = destination.get_transformed_size();
