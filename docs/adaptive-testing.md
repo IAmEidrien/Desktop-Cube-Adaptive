@@ -125,3 +125,16 @@ above apply to the earlier candidate. Review the light and dark Shell
 palettes, overlapping faces, occupied and empty destinations, multiple
 monitors, and combinations with Blur My Shell and Dash to Dock Adaptive
 during native validation.
+
+## Panel task membership
+
+Use `--checkpoint tasks --tasks /path/to/tasks-in-panel-adaptive` with the
+isolated runner. Add `--scale 2` for a 2560×1600 nested Wayland output with a
+verified Shell scale factor of two. The probe checks actual layout slots,
+two minimized windows of one application, focus and workspace filtering,
+panel concealment, unminimizing and both extension orders. GNOME 46.0 passed
+at 1× standalone with TIP-A and at 2× with V-Shell and TIP-A.
+
+The optional `watchDisplayedWindows` subscription returns exact primary
+activation targets. Older peers without it leave minimized previews in place.
+Neither workspace membership nor minimized state is inferred from the panel.

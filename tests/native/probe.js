@@ -4,6 +4,7 @@
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
+import St from 'gi://St';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Config from 'resource:///org/gnome/shell/misc/config.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -35,6 +36,9 @@ export default class Probe extends Extension {
       this.checks.push(label);
       GLib.file_set_contents(`${root}/progress.json`, JSON.stringify(this.checks));
     };
+    if (GLib.getenv('TEST_SCALE'))
+      check(St.ThemeContext.get_for_stage(global.stage).scale_factor === 2,
+            'Shell is running at 200% scale');
     Main.overview.hide();
     await wait(500);
     if (GLib.getenv('TEST_VSHELL')) {

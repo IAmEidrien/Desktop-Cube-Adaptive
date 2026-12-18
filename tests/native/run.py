@@ -17,11 +17,13 @@ import subprocess
 import time
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument('--checkpoint', choices=['spatial','peer','1','2','3'], default='spatial')
+parser.add_argument('--checkpoint', choices=['spatial','peer','tasks','1','2','3'], default='spatial')
 parser.add_argument('--output', type=Path, required=True)
 parser.add_argument('--version', default='46')
 parser.add_argument('--vshell', type=Path)
 parser.add_argument('--dock', type=Path)
+parser.add_argument('--tasks', type=Path)
+parser.add_argument('--scale', type=int, choices=[1, 2], default=1)
 parser.add_argument('--axis', choices=['vertical', 'horizontal'], default='vertical')
 parser.add_argument('--xorg', action='store_true')
 parser.add_argument('--monitors', type=int, default=1)
@@ -49,6 +51,14 @@ def copy_extension(checkout, uuid):
 
 copy_extension(repo, 'desktop-cube-adaptive@eidrien.local')
 setup = []
+if args.tasks:
+    copy_extension(args.tasks, 'tasks-in-panel-adaptive@eidrien.local')
+    apps = root / 'data/applications'
+    apps.mkdir()
+    (apps / 'org.eidrien.CubeTasks.desktop').write_text(
+        '[Desktop Entry]\nType=Application\nName=Cube Tasks\nExec=gjs\n')
+elif args.checkpoint == 'tasks':
+    parser.error('--checkpoint tasks requires --tasks')
 if args.vshell:
     copy_extension(args.vshell, 'vertical-workspaces@G-dH.github.com')
     setup.append(['gsettings', '--schemadir', str(extensions / 'vertical-workspaces@G-dH.github.com/schemas'),
@@ -69,6 +79,7 @@ shutil.copy(source / ('probe.js' if args.checkpoint == 'spatial' else 'compatibi
 shutil.copy(source / 'client.js', root / 'client.js')
 shutil.copy(source / 'policyPrefs.js', root / 'policyPrefs.js')
 shutil.copy(source / 'policyProbe.js', probe / 'policyProbe.js')
+shutil.copy(source / 'taskProbe.js', probe / 'taskProbe.js')
 shutil.copy(source / 'stickyProbe.js', probe / 'stickyProbe.js')
 env = dict(os.environ, TEST_CHECKPOINT=args.checkpoint, REVIEW_ROOT=str(root), TEST_MONITORS=str(args.monitors),
            TEST_VSHELL='1' if args.vshell else '', TEST_DOCK='1' if args.dock else '',
@@ -78,6 +89,11 @@ env = dict(os.environ, TEST_CHECKPOINT=args.checkpoint, REVIEW_ROOT=str(root), T
            XDG_SESSION_TYPE='x11' if args.xorg else 'wayland', XDG_CURRENT_DESKTOP='GNOME',
            GSETTINGS_BACKEND='dconf', GTK_A11Y='none',
            DBUS_SYSTEM_BUS_ADDRESS=f'unix:path={root}/runtime/system-bus')
+if args.scale == 2:
+    if args.xorg or int(args.version) >= 50:
+        parser.error('2x uses the nested Wayland dummy monitor')
+    env.update(MUTTER_DEBUG_DUMMY_MODE_SPECS='2560x1600@60',
+               MUTTER_DEBUG_DUMMY_MONITOR_SCALES='2', TEST_SCALE='2')
 if args.xorg:
     flags = ['--x11', '--replace', '--sm-disable']
 elif int(args.version) < 50:
