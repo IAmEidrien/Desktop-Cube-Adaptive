@@ -10,8 +10,9 @@ export async function runTasks({root, cubeID, peerID, toggle, check, wait}) {
   await toggle(cubeID, true);
   const id = 'org.eidrien.CubeTasks';
   Gio.Subprocess.new(['gjs', '-m', `${root}/client.js`, id, '2'], 0);
-  const clients = () => global.get_window_actors().map(a => a.meta_window)
-    .filter(w => w.title?.startsWith(id));
+  const clients = () => global.get_window_actors()
+                          .map(a => a.meta_window)
+                          .filter(w => w.title?.startsWith(id));
   for (let i = 0; i < 50 && clients().length !== 2; i++) await wait(100);
   const [a, b] = clients();
   check(a && b, 'two windows from one application');
@@ -21,10 +22,13 @@ export async function runTasks({root, cubeID, peerID, toggle, check, wait}) {
   await wait(400);
   Main.overview.show();
   await wait(850);
-  const faces = () => Main.overview._overview.controls._workspacesDisplay._workspacesViews
-    .flatMap(v => (v._workspacesView ?? v)._workspaces ?? []);
-  const count = w => faces().reduce((n, f) =>
-    n + f._container.layout_manager._sortedWindows.filter(p => p.metaWindow === w).length, 0);
+  const faces = () =>
+    Main.overview._overview.controls._workspacesDisplay._workspacesViews.flatMap(
+      v => (v._workspacesView ?? v)._workspaces ?? []);
+  const count = w => faces().reduce(
+    (n, f) => n +
+      f._container.layout_manager._sortedWindows.filter(p => p.metaWindow === w).length,
+    0);
   const both = () => count(a) === 1 && count(b) === 1;
   const neither = () => !count(a) && !count(b);
   check(both(), 'standalone minimized windows occupy layout slots');
@@ -40,7 +44,8 @@ export async function runTasks({root, cubeID, peerID, toggle, check, wait}) {
   await set('group-windows', true);
   const targets = ext()._bar.members;
   check(targets.has(a) !== targets.has(b) && count(a) === Number(!targets.has(a)) &&
-        count(b) === Number(!targets.has(b)), 'grouped sibling stays accessible');
+          count(b) === Number(!targets.has(b)),
+        'grouped sibling stays accessible');
   await set('show-focused-window', true);
   check(both(), 'filtered tasks restore both previews');
   await set('show-focused-window', false);

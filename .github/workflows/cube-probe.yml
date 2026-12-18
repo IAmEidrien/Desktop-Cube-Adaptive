@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [tasks, tasks-peer-2x]
+        suite: [spatial, spatial-peer-2x, tip]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -35,6 +35,7 @@ jobs:
           t=$RUNNER_TEMP
           if [[ $SUITE = tip ]]; then
             cd "$t/tip"
+            sed -i '/adaptive titles distinguish/i\        console.log(JSON.stringify(shown().map(t => [t.window.title, t.app?.get_id(), String(t.app?.icon), t.labelEligible, t.titleLabel.visible, t.width])));' tests/native/probe.js
             make check
             python3 tests/native/run.py --output "$t/out"
             exit
@@ -57,6 +58,7 @@ jobs:
             sticky*) args+=(--checkpoint 3);;
           esac
           if [[ $SUITE == *2x* ]]; then args+=(--scale 2); fi
+          sed -i '/const picks = pickFaces();/a\      console.log(JSON.stringify({picks, state: display._overviewAdjustment.value, actors: workspaces().map(w=>[w.opacity,w._background.opacity,w._container.reactive,w.width,w.height])}));' tests/native/probe.js
           python3 tests/native/run.py --output "$t/out" "${args[@]}"
       - name: Inspect Shell diagnostics
         if: always()
@@ -65,5 +67,5 @@ jobs:
           cat progress.json || true
           echo
           for f in pointer-state.json geometry.json sticky-frames.json; do if test -f "$f"; then head -c 3000 "$f"; echo; fi; done
-          grep -Ei 'JS (ERROR|WARNING)|CRITICAL|allocation|cube-probe|desktop-cube|TasksInPanel|invalid|disposed' shell.log | tail -60 || true
+          grep -Ei 'picks|TIP A|JS (ERROR|WARNING)|CRITICAL|allocation|cube-probe|desktop-cube|TasksInPanel|invalid|disposed' shell.log | tail -60 || true
           tail -24 shell.log

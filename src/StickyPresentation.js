@@ -33,7 +33,7 @@ export class StickyPresentation {
       if (info.uuid === TASKS) this._bindTasks();
     });
     this._bindTasks();
-    const policy    = this;
+    const policy = this;
     const proto = Workspace.prototype, original = proto._isMyWindow;
     this._patch(proto, '_isMyWindow', function(window) {
       return original.call(this, window) &&
