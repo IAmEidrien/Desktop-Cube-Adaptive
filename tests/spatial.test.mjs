@@ -240,6 +240,7 @@ test('spatial cancellation leaves the drag source allocated through native snapb
     metaWindow: window, inDrag: true, opacity: 190,
     get_transformed_size: () => [1920, 1080],
     get_transformed_extents: () => ({size: {width: 220, height: 130}}),
+    allocation: {get_width: () => 220, get_height: () => 130},
     _draggable: {_dragActorMaxSize: 256},
   });
   preview._delegate = preview;

@@ -154,7 +154,7 @@ export default class DesktopCube extends Extension {
         extensionThis._origGetSpacing.apply(this, [box, fitMode, vertical]);
 
       if (fitMode == FitMode.ALL) {
-        return extensionThis._spatial?.grid(this)?.spacing ?? origValue;
+        return extensionThis._spatial?.grid(this, box)?.spacing ?? origValue;
       }
 
       // Compute the negative spacing required by the 3D arrangement. For horizontal
@@ -166,7 +166,8 @@ export default class DesktopCube extends Extension {
       const overlapValue = -faceWidth;
 
       // Blend between the negative overlap-spacing / spire pitch and the normal value.
-      const cubeMode = extensionThis._spatial?.active ? 1 : extensionThis._getCubeMode(this);
+      const cubeMode =
+        extensionThis._spatial?.active ? 1 : extensionThis._getCubeMode(this);
       return Util.lerp(origValue, overlapValue, cubeMode);
     };
 
@@ -360,11 +361,11 @@ export default class DesktopCube extends Extension {
         const scale = extensionThis._isVerticalWorkspaceLayout() && spatial?.active ?
           Util.lerp(w.scale_x, 1, spread) :
           Util.lerp(1, 0.94, Math.abs(dist) * appDrawerMode);
-        const cell = grid?.cells[index];
+        const cell  = grid?.cells[index];
         if (cell) {
           w.translation_x += spread * cell.x;
           w.translation_y = spread * cell.y;
-          const size = Util.lerp(scale, grid.scale, spread);
+          const size      = Util.lerp(scale, grid.scale, spread);
           w.set_scale(size, size);
         } else {
           w.set_scale(scale, scale);

@@ -156,8 +156,10 @@ export default class Probe extends Extension {
             })),
                });
              });
+      let duration;
       try {
         start();
+        duration = spatial._spread?.get_transition('value')?.duration;
         for (let count = 0; count < 100 && !done(); count++) await wait(20);
         await wait(60);
       } finally {
@@ -179,7 +181,9 @@ export default class Probe extends Extension {
                                   .every(face => face.box.every(Number.isFinite) &&
                                            (!wallpaperHidden || face.wallpaper === 0))),
         `${label} frames have finite geometry and preserve wallpaper visibility`);
-      return interior.at(-1).elapsed;
+      // Software rendering can delay a sampled frame by more than the
+      // difference between speed settings. Compare Shell's actual timeline.
+      return duration ?? interior.at(-1).elapsed;
     };
     const shellSettings = new Gio.Settings({schema_id: 'org.gnome.desktop.interface'});
     const previousAnimations = shellSettings.get_boolean('enable-animations');
@@ -377,7 +381,7 @@ export default class Probe extends Extension {
       global.get_current_time());
     await wait(600);
 
-    const geometry = [];
+    const geometry        = [];
     const beginNativeDrag = async () => {
       const preview         = workspaces()[0]._windows.find(w => w.metaWindow === window);
       const parent          = preview.get_parent();
@@ -394,12 +398,13 @@ export default class Probe extends Extension {
       check(spatial.dragging, 'real pointer drag begins spatial tracking');
       const drag = preview._draggable;
       const size = drag._dragActor.get_transformed_size();
-      geometry.push({width, height, size, offset: [drag._dragOffsetX, drag._dragOffsetY]});
+      geometry.push(
+        {width, height, size, offset: [drag._dragOffsetX, drag._dragOffsetY]});
       GLib.file_set_contents(`${root}/geometry.json`, JSON.stringify(geometry));
       check(Math.abs(size[0] - width) < 3 && Math.abs(size[1] - height) < 3,
             'native drag retains projected size');
       check(Math.abs(drag._dragStartX + drag._dragOffsetX - x) < 3 &&
-            Math.abs(drag._dragStartY + drag._dragOffsetY - y) < 3,
+              Math.abs(drag._dragStartY + drag._dragOffsetY - y) < 3,
             'off-center grab retains its pointer offset');
       move(monitor.x + monitor.width / 2, monitor.y + 1);
       for (let i = 0; i < 60 && spatial.progress !== 1; i++) await wait(40);
@@ -409,10 +414,12 @@ export default class Probe extends Extension {
         w => [...w.get_transformed_position(), ...w.get_transformed_size()]);
       geometry.push({boxes});
       GLib.file_set_contents(`${root}/geometry.json`, JSON.stringify(geometry));
-      check(boxes.every(([bx, by, bw, bh]) => bw > monitor.width / 8 &&
-            bh > monitor.height / 10 && bx >= monitor.x - 1 && by >= monitor.y - 1 &&
-            bx + bw <= monitor.x + monitor.width + 1 &&
-            by + bh <= monitor.y + monitor.height + 1), 'usable on-screen drop targets');
+      check(
+        boxes.every(([bx, by, bw, bh]) => bw > monitor.width / 8 &&
+                      bh > monitor.height / 10 && bx >= monitor.x - 1 &&
+                      by >= monitor.y - 1 && bx + bw <= monitor.x + monitor.width + 1 &&
+                      by + bh <= monitor.y + monitor.height + 1),
+        'usable on-screen drop targets');
       check(preview.get_parent() === parent && preview.opacity === 0 &&
               preview._draggable._dragActor !== preview,
             'spatial drag leaves its source in the workspace layout');
@@ -444,8 +451,8 @@ export default class Probe extends Extension {
     check(workspaces()[0]._windows.length >= 13, 'crowded workspace populated');
     await beginNativeDrag();
     check(geometry[3].boxes.every((box, i) =>
-             Math.abs(box[2] - geometry[1].boxes[i][2]) < 3 &&
-             Math.abs(box[3] - geometry[1].boxes[i][3]) < 3),
+                                    Math.abs(box[2] - geometry[1].boxes[i][2]) < 3 &&
+                                    Math.abs(box[3] - geometry[1].boxes[i][3]) < 3),
           'window count does not reduce drop surfaces');
     const destination   = workspaces()[4];
     const [tx, ty]      = destination.get_transformed_position(),
