@@ -269,3 +269,16 @@ test('spatial cancellation leaves the drag source allocated through native snapb
   assert.equal(f.spatial.active, false);
   f.spatial.destroy();
 });
+
+test('minimized exclusion follows exact task objects and fails open without a peer', () => {
+  const {representedMinimized} = load('src/StickyPresentation.js', ['representedMinimized']);
+  const a = {minimized: true}, b = {minimized: true};
+  const targets = new Set([a]);
+  assert.ok(representedMinimized(a, targets));
+  assert.ok(!representedMinimized(b, targets));
+  a.minimized = false;
+  assert.ok(!representedMinimized(a, targets));
+  targets.clear();
+  a.minimized = true;
+  assert.ok(!representedMinimized(a, targets));
+});

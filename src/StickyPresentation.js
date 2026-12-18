@@ -6,6 +6,12 @@ import Meta from 'gi://Meta';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {Workspace} from 'resource:///org/gnome/shell/ui/workspace.js';
 
+const TASKS = 'tasks-in-panel-adaptive@eidrien.local';
+
+export function representedMinimized(window, targets) {
+  return window.minimized && targets.has(window);
+}
+
 export function stickyOnFace(sticky, face, active) {
   return !sticky || face === null || face === active;
 }
@@ -22,13 +28,19 @@ export class StickyPresentation {
     this._groups    = new Map();
     this._patches   = [];
     this._dropDepth = 0;
+    this._targets   = new Set();
+    this._connect(Main.extensionManager, 'extension-state-changed', (_manager, info) => {
+      if (info.uuid === TASKS) this._bindTasks();
+    });
+    this._bindTasks();
     const policy    = this;
     const proto = Workspace.prototype, original = proto._isMyWindow;
     this._patch(proto, '_isMyWindow', function(window) {
       return original.call(this, window) &&
         (!policy._enabled || policy._dropDepth ||
-         stickyOnFace(window.is_on_all_workspaces(), this.metaWorkspace?.index() ?? null,
-                      global.workspace_manager.get_active_workspace_index()));
+         (!representedMinimized(window, policy._targets) &&
+          stickyOnFace(window.is_on_all_workspaces(), this.metaWorkspace?.index() ?? null,
+                       global.workspace_manager.get_active_workspace_index())));
     });
     for (const name of ['handleDragOver', 'acceptDrop']) {
       const method = proto[name];
@@ -58,6 +70,21 @@ export class StickyPresentation {
     for (const actor of global.get_window_actors()) this._watch(actor.meta_window);
     this.queue();
   }
+  _bindTasks() {
+    this._unwatch?.();
+    this._unwatch = null;
+    this._targets.clear();
+    const peer = Main.extensionManager.lookup(TASKS);
+    if (peer?.state === 1 && typeof peer.stateObj?.watchDisplayedWindows === 'function') {
+      this._unwatch = peer.stateObj.watchDisplayedWindows(windows => {
+        this._targets = new Set(windows);
+        for (const window of windows)
+          if (window.minimized) this._affected.add(window);
+        this.queue();
+      });
+    }
+    this.queue();
+  }
   _patch(object, name, wrapper) {
     const original = object[name];
     object[name]   = wrapper;
@@ -69,7 +96,8 @@ export class StickyPresentation {
   _watch(window) {
     if (!window || this._windows.has(window)) return;
     const changed = () => {
-      if (window.is_on_all_workspaces()) this._affected.add(window);
+      if (window.is_on_all_workspaces() || representedMinimized(window, this._targets))
+        this._affected.add(window);
       this.queue();
     };
     const ids = [
@@ -89,6 +117,7 @@ export class StickyPresentation {
                              group._hiddenWindows.filter(a => a !== actor);
                        this._windows.delete(window);
                        this._affected.delete(window);
+                       this._targets.delete(window);
                        this.queue();
                      })
     ];
@@ -152,6 +181,8 @@ export class StickyPresentation {
           clone?.destroy();
         }
       }
+      if (!window.is_on_all_workspaces() && !representedMinimized(window, this._targets))
+        this._affected.delete(window);
     }
   }
   track(monitors) {
@@ -287,6 +318,9 @@ export class StickyPresentation {
   }
   destroy() {
     this._enabled = false;
+    this._unwatch?.();
+    this._unwatch = null;
+    this._targets.clear();
     if (this._later) global.compositor.get_laters().remove(this._later);
     this._later = 0;
     this.releaseDesktop();

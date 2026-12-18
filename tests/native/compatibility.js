@@ -3,6 +3,7 @@
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
+import St from 'gi://St';
 import Meta from 'gi://Meta';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Config from 'resource:///org/gnome/shell/misc/config.js';
@@ -49,6 +50,9 @@ export default class Probe extends Extension {
       check(Main.extensionManager.lookup(id)?.state === (enabled ? 1 : 2),
             `${id} ${enabled ? 'enabled' : 'disabled'}`);
     };
+    if (GLib.getenv('TEST_SCALE'))
+      check(St.ThemeContext.get_for_stage(global.stage).scale_factor === 2,
+            'Shell is running at 200% scale');
     Main.overview.hide();
     await wait(700);
     const baseline = {
@@ -90,6 +94,12 @@ export default class Probe extends Extension {
       Main.overview.hide();
       await wait(600);
     };
+    if (GLib.getenv('TEST_CHECKPOINT') === 'tasks') {
+      const {runTasks} = await import('./taskProbe.js');
+      await runTasks({root, cubeID, peerID, toggle, check, wait});
+      this.save({pass: true, shell: Config.PACKAGE_VERSION, checkpoint: 'tasks'});
+      return;
+    }
     if (GLib.getenv('TEST_CHECKPOINT') === '3') {
       const {runSticky} = await import('./stickyProbe.js');
       await runSticky({root, cubeID, peerID, toggle, check, wait});
