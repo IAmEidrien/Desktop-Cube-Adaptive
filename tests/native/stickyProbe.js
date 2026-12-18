@@ -55,23 +55,28 @@ export async function runSticky({root, cubeID, peerID, toggle, check, wait}) {
     check(window.is_on_all_workspaces() && correct(),
           'Overview presents sticky window on active face only');
     await wait(500);
-    const view = shown()[0].get_parent();
-    const adj = view._scrollAdjustment;
-    const origin = active();
+    const view            = shown()[0].get_parent();
+    const adj             = view._scrollAdjustment;
+    const origin          = active();
     const samplesOverview = [];
+    view.startTouchGesture();
     for (const offset of [0.2, 0.48, 0.52, 0.8, 0.52, 0.48, 0.2, 0]) {
       adj.value = origin + offset;
       await wait(150);
-      const previews = shown().flatMap(f => f._windows.filter(
-        p => p.metaWindow === window && p.opacity > 0));
+      if (offset) await until(() => shown().some(f => f._windows.some(
+          p => p.metaWindow === window && p.opacity && p.transform_set)));
+      const previews = shown().flatMap(
+        f => f._windows.filter(p => p.metaWindow === window && p.opacity > 0));
       check(previews.length === 1, 'one painted pinned preview throughout reversal');
-      const p = previews[0];
+      const p      = previews[0];
       const bounds = [...p.get_transformed_position(), ...p.get_transformed_size()];
       check(bounds.every(Number.isFinite) && bounds[2] > 0 && bounds[3] > 0,
             'finite pinned geometry');
       samplesOverview.push(bounds);
       if (offset) check(p.transform_set, 'transition compensates for face rotation');
     }
+    view.endTouchGesture();
+    await wait(400);
     GLib.file_set_contents(`${root}/geometry.json`, JSON.stringify(samplesOverview));
     for (const i of [2, 5]) {
       const prev = samplesOverview[i - 1], current = samplesOverview[i];
@@ -206,7 +211,8 @@ export async function runSticky({root, cubeID, peerID, toggle, check, wait}) {
           'desktop sticky-state change follows real membership');
     window.stick();
     await wait(100);
-    check(state.clones.get(window).get_parent() === group._workspaceGroups[Math.round(group.progress)],
+    check(state.clones.get(window).get_parent() ===
+            group._workspaceGroups[Math.round(group.progress)],
           'desktop resticking selects front face');
     window.minimize();
     await wait(120);
@@ -240,8 +246,9 @@ export async function runSticky({root, cubeID, peerID, toggle, check, wait}) {
     await until(() => animationDone);
     sticky.syncDesktop = sync;
     GLib.file_set_contents(`${root}/sticky-frames.json`, JSON.stringify(samples));
-    check(samples.length && samples.every(([index, progress]) =>
-            index === Math.round(Math.clamp(progress, 0, 5))),
+    check(samples.length &&
+            samples.every(([index, progress]) =>
+                            index === Math.round(Math.clamp(progress, 0, 5))),
           'native desktop animation keeps a single clone on the front face');
     check(!sticky._groups.size, 'desktop finish releases presentation actors');
     global.force_animations = false;

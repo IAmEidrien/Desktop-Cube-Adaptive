@@ -30,7 +30,7 @@ export function segment(value, count) {
 // Clutter adds the actor's allocation and pivot after its local transform.
 // The common view still supplies pitch and the monitor's perspective.
 function place(actor, ancestor, rect) {
-  const parent = actor.get_parent();
+  const parent        = actor.get_parent();
   const [ok, inverse] = parent.get_relative_transformation_matrix(ancestor).inverse();
   if (!ok) return;
   const [px, py] = actor.get_pivot_point();
@@ -58,8 +58,8 @@ export class StickyPresentation {
     this._patches   = [];
     this._dropDepth = 0;
     this._targets   = new Set();
-    this._segments = new WeakMap();
-    this._poses = new Map();
+    this._segments  = new WeakMap();
+    this._poses     = new Map();
     this._connect(Main.extensionManager, 'extension-state-changed', (_manager, info) => {
       if (info.uuid === TASKS) this._bindTasks();
     });
@@ -104,7 +104,9 @@ export class StickyPresentation {
   updateView(view, faces, cubeMode) {
     const previous = this._segments.get(view);
     const {from, to, t} = segment(view._scrollAdjustment.value, faces.length);
-    if (cubeMode < 0.999 || from === to || !this._affected.size) {
+    const settled = from === to &&
+      faces[from].metaWorkspace?.index() === global.workspace_manager.get_active_workspace_index();
+    if (cubeMode < 0.999 || settled || !this._affected.size) {
       if (previous) {
         this._segments.delete(view);
         this.queue();
@@ -122,7 +124,8 @@ export class StickyPresentation {
   _onFace(window, face) {
     const span = this._segments.get(face.get_parent());
     if (span && window.is_on_all_workspaces()) return span.a === face || span.b === face;
-    return stickyOnFace(window.is_on_all_workspaces(), face.metaWorkspace?.index() ?? null,
+    return stickyOnFace(window.is_on_all_workspaces(),
+                        face.metaWorkspace?.index() ?? null,
                         global.workspace_manager.get_active_workspace_index());
   }
   _restore(preview) {
@@ -132,7 +135,7 @@ export class StickyPresentation {
     preview.disconnect(saved.destroy);
     preview.disconnect(saved.allocation);
     preview.set_transform(null);
-    preview.opacity = saved.opacity;
+    preview.opacity   = saved.opacity;
     preview.can_focus = saved.focus;
     Shell.util_set_hidden_from_pick(preview, false);
   }
@@ -147,14 +150,14 @@ export class StickyPresentation {
       };
       this._poses.set(preview, saved);
     }
-    preview.opacity = shown ? saved.opacity : 0;
+    preview.opacity   = shown ? saved.opacity : 0;
     preview.can_focus = shown && saved.focus;
     Shell.util_set_hidden_from_pick(preview, !shown);
   }
   _interpolate(window, view, span) {
     const {a, b, t} = span;
-    const left = a._windows.find(p => p.metaWindow === window);
-    const right = b._windows.find(p => p.metaWindow === window);
+    const left      = a._windows.find(p => p.metaWindow === window);
+    const right     = b._windows.find(p => p.metaWindow === window);
     if (!left || !right) return;
     // Both native layouts supply live slots. Paint and pick only the preview
     // on the front face, preserving its normal position in the window stack.
@@ -257,7 +260,7 @@ export class StickyPresentation {
     for (const preview of this._poses.keys()) {
       const face = preview._workspace;
       const span = this._segments.get(face.get_parent());
-      if (!span || !preview.metaWindow.is_on_all_workspaces() ||
+      if (!span || span.a === span.b || !preview.metaWindow.is_on_all_workspaces() ||
           (face !== span.a && face !== span.b))
         this._restore(preview);
     }
@@ -306,7 +309,7 @@ export class StickyPresentation {
         if (face) {
           const view = face.get_parent();
           const span = this._segments.get(view);
-          if (span)
+          if (span && span.a !== span.b)
             this._interpolate(window, view, span);
           else
             window._delegate = face._windows.find(p => p.metaWindow === window);
@@ -385,11 +388,11 @@ export class StickyPresentation {
     }
     for (const [window, record] of byWindow) {
       const pinned = window.is_on_all_workspaces();
-      const faces = group._workspaceGroups;
-      const face = pinned ?
-        faces[Math.round(Math.clamp(group.progress, 0, faces.length - 1))] :
-        faces.find(f => f._workspace?.index() === window.get_workspace()?.index());
-      let clone   = state.clones.get(window);
+      const faces  = group._workspaceGroups;
+      const face   = pinned ?
+          faces[Math.round(Math.clamp(group.progress, 0, faces.length - 1))] :
+          faces.find(f => f._workspace?.index() === window.get_workspace()?.index());
+      let clone    = state.clones.get(window);
       if (!clone) {
         clone = new Clutter.Clone({source: record.windowActor, reactive: false});
         state.clones.set(window, clone);
