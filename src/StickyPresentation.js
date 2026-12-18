@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: MIT
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
+import Graphene from 'gi://Graphene';
 import Meta from 'gi://Meta';
+import Shell from 'gi://Shell';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {Workspace} from 'resource:///org/gnome/shell/ui/workspace.js';
 
@@ -14,6 +16,33 @@ export function representedMinimized(window, targets) {
 
 export function stickyOnFace(sticky, face, active) {
   return !sticky || face === null || face === active;
+}
+
+// The same two endpoints apply to a gesture in either direction. Clamping
+// keeps overshoot and changes to the trailing workspace inside the live view.
+export function segment(value, count) {
+  const position = Math.max(0, Math.min(value, count - 1));
+  const from = Math.floor(position), to = Math.ceil(position);
+  return {from, to, t: position - from};
+}
+
+// Express a front-facing rectangle in the moving parent's coordinates.
+// Clutter adds the actor's allocation and pivot after its local transform.
+// The common view still supplies pitch and the monitor's perspective.
+function place(actor, ancestor, rect) {
+  const parent = actor.get_parent();
+  const [ok, inverse] = parent.get_relative_transformation_matrix(ancestor).inverse();
+  if (!ok) return;
+  const [px, py] = actor.get_pivot_point();
+  const x = px * actor.width, y = py * actor.height;
+  const target = new Graphene.Matrix();
+  target.init_identity();
+  target.translate(new Graphene.Point3D({x, y}));
+  target.scale(rect.sx, rect.sy, 1);
+  target.translate(new Graphene.Point3D({x: rect.x, y: rect.y, z: rect.z}));
+  const local = target.multiply(inverse);
+  local.translate(new Graphene.Point3D({x: -actor.x - x, y: -actor.y - y}));
+  actor.set_transform(local);
 }
 
 // Only presentation actors are changed. Window stickiness, workspace membership,
@@ -29,6 +58,8 @@ export class StickyPresentation {
     this._patches   = [];
     this._dropDepth = 0;
     this._targets   = new Set();
+    this._segments = new WeakMap();
+    this._poses = new Map();
     this._connect(Main.extensionManager, 'extension-state-changed', (_manager, info) => {
       if (info.uuid === TASKS) this._bindTasks();
     });
@@ -39,8 +70,7 @@ export class StickyPresentation {
       return original.call(this, window) &&
         (!policy._enabled || policy._dropDepth ||
          (!representedMinimized(window, policy._targets) &&
-          stickyOnFace(window.is_on_all_workspaces(), this.metaWorkspace?.index() ?? null,
-                       global.workspace_manager.get_active_workspace_index())));
+          policy._onFace(window, this)));
     });
     for (const name of ['handleDragOver', 'acceptDrop']) {
       const method = proto[name];
@@ -58,6 +88,7 @@ export class StickyPresentation {
     this._connect(global.workspace_manager, 'active-workspace-changed',
                   () => this.queue());
     this._connect(Main.overview, 'shown', () => this.queue());
+    this._connect(Main.overview, 'hiding', () => this.resetViews());
     this._connect(Main.overview, 'window-drag-begin', (_o, w) => {
       this._dragged = w;
     });
@@ -69,6 +100,81 @@ export class StickyPresentation {
     this._connect(Main.overview, 'window-drag-cancelled', end);
     for (const actor of global.get_window_actors()) this._watch(actor.meta_window);
     this.queue();
+  }
+  updateView(view, faces, cubeMode) {
+    const previous = this._segments.get(view);
+    const {from, to, t} = segment(view._scrollAdjustment.value, faces.length);
+    if (cubeMode < 0.999 || from === to || !this._affected.size) {
+      if (previous) {
+        this._segments.delete(view);
+        this.queue();
+      }
+      return;
+    }
+    this._segments.set(view, {a: faces[from], b: faces[to], t});
+    this.queue();
+  }
+  resetViews() {
+    this._segments = new WeakMap();
+    for (const preview of this._poses.keys()) this._restore(preview);
+    this.queue();
+  }
+  _onFace(window, face) {
+    const span = this._segments.get(face.get_parent());
+    if (span && window.is_on_all_workspaces()) return span.a === face || span.b === face;
+    return stickyOnFace(window.is_on_all_workspaces(), face.metaWorkspace?.index() ?? null,
+                        global.workspace_manager.get_active_workspace_index());
+  }
+  _restore(preview) {
+    const saved = this._poses.get(preview);
+    if (!saved) return;
+    this._poses.delete(preview);
+    preview.disconnect(saved.destroy);
+    preview.disconnect(saved.allocation);
+    preview.set_transform(null);
+    preview.opacity = saved.opacity;
+    preview.can_focus = saved.focus;
+    Shell.util_set_hidden_from_pick(preview, false);
+  }
+  _pose(preview, shown) {
+    let saved = this._poses.get(preview);
+    if (!saved) {
+      saved = {
+        opacity: preview.opacity,
+        focus: preview.can_focus,
+        destroy: preview.connect('destroy', () => this._poses.delete(preview)),
+        allocation: preview.connect('notify::allocation', () => this.queue()),
+      };
+      this._poses.set(preview, saved);
+    }
+    preview.opacity = shown ? saved.opacity : 0;
+    preview.can_focus = shown && saved.focus;
+    Shell.util_set_hidden_from_pick(preview, !shown);
+  }
+  _interpolate(window, view, span) {
+    const {a, b, t} = span;
+    const left = a._windows.find(p => p.metaWindow === window);
+    const right = b._windows.find(p => p.metaWindow === window);
+    if (!left || !right) return;
+    // Both native layouts supply live slots. Paint and pick only the preview
+    // on the front face, preserving its normal position in the window stack.
+    const near = t < 0.5 ? left : right;
+    this._pose(left, near === left);
+    this._pose(right, near === right);
+    window._delegate = near;
+    if (![left, right].every(p => p.has_allocation() && p.width > 0 && p.height > 0))
+      return;
+    const mix = (x, y) => x + (y - x) * t;
+    place(near, view, {
+      x: mix(a.x + a.translation_x + a._container.x + left.x,
+             b.x + b.translation_x + b._container.x + right.x),
+      y: mix(a.y + a.translation_y + a._container.y + left.y,
+             b.y + b.translation_y + b._container.y + right.y),
+      z: mix(a.translation_z + a._container.translation_z + left.translation_z,
+             b.translation_z + b._container.translation_z + right.translation_z),
+      sx: mix(left.width, right.width) / near.width,
+      sy: mix(left.height, right.height) / near.height,
+    });
   }
   _bindTasks() {
     this._unwatch?.();
@@ -148,6 +254,13 @@ export class StickyPresentation {
   _syncOverview() {
     const workspaces = this._workspaces();
     const active     = global.workspace_manager.get_active_workspace_index();
+    for (const preview of this._poses.keys()) {
+      const face = preview._workspace;
+      const span = this._segments.get(face.get_parent());
+      if (!span || !preview.metaWindow.is_on_all_workspaces() ||
+          (face !== span.a && face !== span.b))
+        this._restore(preview);
+    }
     // Add the destination before removing obsolete previews. The entire handoff
     // happens before redraw, and an in-progress native DND source is retained.
     workspaces.sort((a, b) => (b.metaWorkspace?.index() === active) -
@@ -186,6 +299,17 @@ export class StickyPresentation {
           if (id) window.disconnect(id);
           workspace._skipTaskbarSignals?.delete(window);
           clone?.destroy();
+        }
+      }
+      if (window.is_on_all_workspaces() && this._enabled) {
+        const face = workspaces.find(w => w.containsMetaWindow(window));
+        if (face) {
+          const view = face.get_parent();
+          const span = this._segments.get(view);
+          if (span)
+            this._interpolate(window, view, span);
+          else
+            window._delegate = face._windows.find(p => p.metaWindow === window);
         }
       }
       if (!window.is_on_all_workspaces() && !representedMinimized(window, this._targets))
@@ -260,10 +384,11 @@ export class StickyPresentation {
       }
     }
     for (const [window, record] of byWindow) {
-      const index = window.is_on_all_workspaces() ?
-        global.workspace_manager.get_active_workspace_index() :
-        window.get_workspace()?.index();
-      const face  = group._workspaceGroups.find(f => f._workspace?.index() === index);
+      const pinned = window.is_on_all_workspaces();
+      const faces = group._workspaceGroups;
+      const face = pinned ?
+        faces[Math.round(Math.clamp(group.progress, 0, faces.length - 1))] :
+        faces.find(f => f._workspace?.index() === window.get_workspace()?.index());
       let clone   = state.clones.get(window);
       if (!clone) {
         clone = new Clutter.Clone({source: record.windowActor, reactive: false});
@@ -275,6 +400,11 @@ export class StickyPresentation {
         face.add_child(clone);
       }
       clone.visible = !!face && window.showing_on_its_workspace();
+      if (pinned && face) {
+        place(clone, group, {x: record.clone.x, y: record.clone.y, z: 0, sx: 1, sy: 1});
+      } else {
+        clone.set_transform(null);
+      }
     }
     for (const [window, clone] of state.clones)
       if (!byWindow.has(window)) {
@@ -299,8 +429,8 @@ export class StickyPresentation {
         face.set_child_above_sibling(actor, below);
         below = actor;
       }
-      if (explode > 0.001)
-        this._owner._depthSortWindowActors(face.get_children(), group._monitor.index);
+      // The pinned plane is no longer parallel to this face. Retain the
+      // compositor's sibling order instead of sorting it as a tilted plane.
     }
   }
   releaseDesktop() {
@@ -325,6 +455,7 @@ export class StickyPresentation {
   }
   destroy() {
     this._enabled = false;
+    this.resetViews();
     this._unwatch?.();
     this._unwatch = null;
     this._targets.clear();

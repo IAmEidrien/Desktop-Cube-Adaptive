@@ -55,6 +55,30 @@ export async function runSticky({root, cubeID, peerID, toggle, check, wait}) {
     check(window.is_on_all_workspaces() && correct(),
           'Overview presents sticky window on active face only');
     await wait(500);
+    const view = shown()[0].get_parent();
+    const adj = view._scrollAdjustment;
+    const origin = active();
+    const samplesOverview = [];
+    for (const offset of [0.2, 0.48, 0.52, 0.8, 0.52, 0.48, 0.2, 0]) {
+      adj.value = origin + offset;
+      await wait(150);
+      const previews = shown().flatMap(f => f._windows.filter(
+        p => p.metaWindow === window && p.opacity > 0));
+      check(previews.length === 1, 'one painted pinned preview throughout reversal');
+      const p = previews[0];
+      const bounds = [...p.get_transformed_position(), ...p.get_transformed_size()];
+      check(bounds.every(Number.isFinite) && bounds[2] > 0 && bounds[3] > 0,
+            'finite pinned geometry');
+      samplesOverview.push(bounds);
+      if (offset) check(p.transform_set, 'transition compensates for face rotation');
+    }
+    GLib.file_set_contents(`${root}/geometry.json`, JSON.stringify(samplesOverview));
+    for (const i of [2, 5]) {
+      const prev = samplesOverview[i - 1], current = samplesOverview[i];
+      check(Math.hypot(current[0] - prev[0], current[1] - prev[1]) < prev[2] / 3,
+            'pinned preview crosses the face midpoint continuously');
+    }
+    check(correct() && !sticky._poses.size, 'gesture reversal releases temporary poses');
     check(Main.overview.visibleTarget &&
             Main.overview._overview.controls._stateAdjustment.value > 0.99,
           'Overview input state is settled before real sticky drag');
@@ -165,10 +189,15 @@ export async function runSticky({root, cubeID, peerID, toggle, check, wait}) {
     controller._prepareWorkspaceSwitch();
     check(group._desktopCubeProgressID === id && state.clones.get(window) === clone,
           'repeated prepare does not duplicate hooks or clones');
-    group.progress = 0.5;
-    await wait(100);
-    check(clone.get_parent()._workspace.index() === active(),
-          'rotation progress does not float sticky window across faces');
+    await wait(150);
+    const stationary = clone.get_transformed_position();
+    for (const value of [0.25, 0.75, 2.25, 0.5]) {
+      group.progress = value;
+      await wait(120);
+      const [x, y] = clone.get_transformed_position();
+      check(Math.hypot(x - stationary[0], y - stationary[1]) < 2,
+            'sticky desktop position survives progress and reversal');
+    }
     window.unstick();
     await wait(100);
     check(!window.is_on_all_workspaces() &&
@@ -177,8 +206,8 @@ export async function runSticky({root, cubeID, peerID, toggle, check, wait}) {
           'desktop sticky-state change follows real membership');
     window.stick();
     await wait(100);
-    check(state.clones.get(window).get_parent()._workspace.index() === active(),
-          'desktop resticking selects active face');
+    check(state.clones.get(window).get_parent() === group._workspaceGroups[Math.round(group.progress)],
+          'desktop resticking selects front face');
     window.minimize();
     await wait(120);
     check(!state.clones.get(window).visible && !overlayRecord.clone.visible,
@@ -196,7 +225,7 @@ export async function runSticky({root, cubeID, peerID, toggle, check, wait}) {
       sync.call(this, g, ...args);
       const c = this._groups.get(g)?.clones.get(window);
       if (g._monitor.index === window.get_monitor() && c?.get_parent()?._workspace)
-        samples.push([active(), c.get_parent()._workspace.index(), g.progress]);
+        samples.push([g._workspaceGroups.indexOf(c.get_parent()), g.progress]);
     };
     const previous = active(),
           next     = (previous + 1) % global.workspace_manager.get_n_workspaces();
@@ -211,9 +240,9 @@ export async function runSticky({root, cubeID, peerID, toggle, check, wait}) {
     await until(() => animationDone);
     sticky.syncDesktop = sync;
     GLib.file_set_contents(`${root}/sticky-frames.json`, JSON.stringify(samples));
-    check(samples.some(([expected, actual]) => expected === next && actual === next) &&
-            samples.every(([expected, actual]) => expected === actual),
-          'native desktop transition hands sticky clone to actual active face');
+    check(samples.length && samples.every(([index, progress]) =>
+            index === Math.round(Math.clamp(progress, 0, 5))),
+          'native desktop animation keeps a single clone on the front face');
     check(!sticky._groups.size, 'desktop finish releases presentation actors');
     global.force_animations = false;
     const reduced = new Gio.Settings({schema_id: 'org.gnome.desktop.interface'});
@@ -266,7 +295,7 @@ export async function runSticky({root, cubeID, peerID, toggle, check, wait}) {
     check(Workspace.prototype._isMyWindow === baseline,
           'disable restores native preview predicate');
     check(sticky._groups.size === 0 && sticky._windows.size === 0 &&
-            sticky._affected.size === 0 && !sticky._later,
+            sticky._affected.size === 0 && !sticky._poses.size && !sticky._later,
           'disable releases all presentation state');
     check(window.is_on_all_workspaces() === before, 'disable preserves sticky state');
     const nativeViews = workspaces();
