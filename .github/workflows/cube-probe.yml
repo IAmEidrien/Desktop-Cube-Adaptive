@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [sticky, sticky-peer-2x]
+        suite: [spatial, spatial-peer-2x]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -58,8 +58,6 @@ jobs:
             sticky*) args+=(--checkpoint 3);;
           esac
           if [[ $SUITE == *2x* ]]; then args+=(--scale 2); fi
-          sed -i '/const picks = pickFaces();/a\      console.log(JSON.stringify({picks, state: display._overviewAdjustment.value, actors: workspaces().map(w=>[w.opacity,w._background.opacity,w._container.reactive,w.width,w.height])}));' tests/native/probe.js
-          sed -i '/const face = workspaceOf(all);/a\          if (x === monitor.x + 280 && y === monitor.y + 304) console.log("picks trace",String(all),String(all?.get_parent()),String(hit),String(hit?.get_parent()),String(face));' tests/native/probe.js
           python3 tests/native/run.py --output "$t/out" "${args[@]}"
       - name: Inspect Shell diagnostics
         if: always()

@@ -101,6 +101,7 @@ elif int(args.version) < 50:
 else:
     flags = ['--headless', *(['--virtual-monitor=1280x800'] * args.monitors), '--no-x11']
 setup += [
+    ['gsettings', 'set', 'org.gnome.desktop.notifications', 'show-banners', 'false'],
     ['gsettings', 'set', 'org.gnome.shell', 'enabled-extensions', '["cube-probe@eidrien.local"]'],
     ['gsettings', 'set', 'org.gnome.shell', 'disabled-extensions', '[]'],
     ['gsettings', 'set', 'org.gnome.shell', 'disable-extension-version-validation', 'true'],
