@@ -27,7 +27,7 @@ export class SpatialOverview {
     this._signals  = [];
     this._modules  = new Map();
     this._faces    = new Map();
-    this._grids = new WeakMap();
+    this._grids    = new WeakMap();
     this._revealed = new Map();
     this._connect(Main.overview, 'window-drag-begin',
                   (_overview, window) => this.begin(window));
@@ -176,7 +176,8 @@ export class SpatialOverview {
           // get_transformed_size() then substitutes the natural window size.
           // Extents project the last actual allocation even in that interval.
           const {width, height} = preview.get_transformed_extents().size;
-          const size = (value, fallback) => Number.isFinite(value) && value > 0 ? value : fallback;
+          const size            = (value, fallback) =>
+            Number.isFinite(value) && value > 0 ? value : fallback;
           const clone = new Clutter.Clone({
             source: preview,
             width: size(width, preview.allocation.get_width()),
@@ -449,7 +450,7 @@ export class SpatialOverview {
       const view = outer._workspacesView ?? outer;
       for (const face of view._workspaces ?? []) face.translation_y = 0;
     }
-    this._grids = new WeakMap();
+    this._grids   = new WeakMap();
     this._engaged = false;
     this._target  = null;
     this._spread.disconnect(this._spreadSignal);

@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [sticky, sticky-peer-2x, sticky-peer-horizontal]
+        suite: [sticky, sticky-peer-2x, spatial-peer-horizontal, spatial-peer-2x, tip, tasks-peer-2x]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -35,7 +35,6 @@ jobs:
           t=$RUNNER_TEMP
           if [[ $SUITE = tip ]]; then
             cd "$t/tip"
-            sed -i '/adaptive titles distinguish/i\        console.log(JSON.stringify(shown().map(t => [t.window.title, t.app?.get_id(), [t.app?.icon?.to_string(),bar.identities.get(t.app?.icon, scale),bar.options.dynamic], t.labelEligible, t.titleLabel.visible, t.width])));' tests/native/probe.js
             make check
             python3 tests/native/run.py --output "$t/out"
             exit

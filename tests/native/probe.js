@@ -391,10 +391,18 @@ export default class Probe extends Extension {
       await wait(150);
       move(x + width * 0.4, y + height / 2);
       await wait(150);
+      const hit = global.stage.get_actor_at_pos(Clutter.PickMode.REACTIVE,
+                                                ...global.get_pointer().slice(0, 2));
+      GLib.file_set_contents(`${root}/pointer-state.json`, JSON.stringify({
+        x, y, width, height, pointer: global.get_pointer(), hit: String(hit),
+        parent: String(hit?.get_parent()), preview: String(preview),
+      }));
+      check(preview.contains(hit), 'off-center pointer reaches the intended window');
       press();
       await wait(100);
-      move(x + width * 0.4 + 35, y + height / 2 + 20);
-      await wait(350);
+      move(x + width * 0.4 + 65, y + height / 2 + 45);
+      for (let i = 0; i < 40 && !spatial.dragging; i++) await wait(40);
+      await wait(150);
       check(spatial.dragging, 'real pointer drag begins spatial tracking');
       const drag = preview._draggable;
       const size = drag._dragActor.get_transformed_size();

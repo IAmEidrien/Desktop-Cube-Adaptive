@@ -80,10 +80,10 @@ export async function runSticky({root, cubeID, peerID, toggle, check, wait}) {
     view.endTouchGesture();
     await wait(400);
     GLib.file_set_contents(`${root}/geometry.json`, JSON.stringify(samplesOverview));
-    for (const i of [2, 5]) {
+    for (let i = 1; i < samplesOverview.length; i++) {
       const prev = samplesOverview[i - 1], current = samplesOverview[i];
       check(Math.hypot(current[0] - prev[0], current[1] - prev[1]) < prev[2] / 3,
-            'pinned preview crosses the face midpoint continuously');
+            'pinned preview follows the gesture without a jump');
     }
     check(correct() && !sticky._poses.size, 'gesture reversal releases temporary poses');
     check(Main.overview.visibleTarget &&
@@ -160,6 +160,7 @@ export async function runSticky({root, cubeID, peerID, toggle, check, wait}) {
     window.stick();
     await until(correct);
     check(correct(), 'Overview resticking updates presentation');
+    await wait(300);
     Main.overview.hide();
     await wait(500);
     cube._settings.set_boolean('enable-desktop-workspace-cube-animation', false);

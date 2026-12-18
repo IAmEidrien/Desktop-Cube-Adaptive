@@ -30,8 +30,11 @@ export function segment(value, count) {
 // Clutter adds the actor's allocation and pivot after its local transform.
 // The common view still supplies pitch and the monitor's perspective.
 function place(actor, ancestor, rect) {
-  const parent        = actor.get_parent();
-  const [ok, inverse] = parent.get_relative_transformation_matrix(ancestor).inverse();
+  const parent = actor.get_parent();
+  const face = parent.get_parent();
+  if (face.get_parent() !== ancestor) return;
+  const matrix = parent.get_transform().multiply(face.get_transform());
+  const [ok, inverse] = matrix.inverse();
   if (!ok) return;
   const [px, py] = actor.get_pivot_point();
   const x = px * actor.width, y = py * actor.height;
@@ -94,6 +97,7 @@ export class StickyPresentation {
     });
     const end = () => {
       this._dragged = null;
+      this.resetViews();
       this.queue();
     };
     this._connect(Main.overview, 'window-drag-end', end);
@@ -188,14 +192,18 @@ export class StickyPresentation {
     const {a, b, t} = span;
     const left      = a._windows.find(p => p.metaWindow === near.metaWindow);
     const right     = b._windows.find(p => p.metaWindow === near.metaWindow);
-    if (![left, right].every(p => p?.has_allocation() && p.width > 0 && p.height > 0))
-      return;
+    if (!left || !right) return;
+    // An adjustment notification queues a layout. On some Shell versions
+    // BEFORE_REDRAW runs before that layout, when x/y can still report zero.
+    const first = a.get_allocation_box();
+    const second = b.get_allocation_box();
+    if (![left, right].every(p => p.width > 0 && p.height > 0)) return;
     const mix = (x, y) => x + (y - x) * t;
     place(near, view, {
-      x: mix(a.x + a.translation_x + a._container.x + left.x,
-             b.x + b.translation_x + b._container.x + right.x),
-      y: mix(a.y + a.translation_y + a._container.y + left.y,
-             b.y + b.translation_y + b._container.y + right.y),
+      x: mix(first.x1 + a.translation_x + a._container.x + left.x,
+             second.x1 + b.translation_x + b._container.x + right.x),
+      y: mix(first.y1 + a.translation_y + a._container.y + left.y,
+             second.y1 + b.translation_y + b._container.y + right.y),
       z: mix(a.translation_z + a._container.translation_z + left.translation_z,
              b.translation_z + b._container.translation_z + right.translation_z),
       sx: mix(left.width, right.width) / near.width,
@@ -278,6 +286,7 @@ export class StickyPresentation {
     return result;
   }
   _syncOverview() {
+    if (this._enabled && !Main.overview.visibleTarget) return;
     const workspaces = this._workspaces();
     const active     = global.workspace_manager.get_active_workspace_index();
     for (const preview of this._poses.keys()) {
