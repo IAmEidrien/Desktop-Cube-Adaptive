@@ -178,7 +178,7 @@ export async function runSticky({root, cubeID, peerID, toggle, check, wait}) {
     check(!!primary, 'sticky monitor group exists');
     const [group, state] = primary;
     const overlayRecord = state.overlay._windowRecords.find(r => r.windowActor === actor);
-    const clone = overlayRecord.clone;
+    const clone         = overlayRecord.clone;
     check(clone.get_parent() === state.overlay && !state.clones.has(window),
           'desktop reuses Shell sticky group');
     GLib.file_set_contents(`${root}/sticky-state.json`, JSON.stringify({
@@ -189,9 +189,8 @@ export async function runSticky({root, cubeID, peerID, toggle, check, wait}) {
       overlayVisible: overlayRecord?.clone.visible,
       active: active()
     }));
-    check(
-      overlayRecord && overlayRecord.clone.visible && actor.visible === beforePrepare,
-      'native overlay remains visible without hiding source actor');
+    check(overlayRecord && overlayRecord.clone.visible && actor.visible === beforePrepare,
+          'native overlay remains visible without hiding source actor');
     const id = group._desktopCubeProgressID;
     controller._prepareWorkspaceSwitch();
     check(group._desktopCubeProgressID === id && !state.clones.has(window),
@@ -231,7 +230,7 @@ export async function runSticky({root, cubeID, peerID, toggle, check, wait}) {
     sticky.syncDesktop = function(g, ...args) {
       sync.call(this, g, ...args);
       const current = this._groups.get(g);
-      const record = current?.overlay._windowRecords.find(r => r.windowActor === actor);
+      const record  = current?.overlay._windowRecords.find(r => r.windowActor === actor);
       if (g._monitor.index === window.get_monitor() && record)
         samples.push([record.clone.visible && !current.clones.has(window), g.progress]);
     };

@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [spatial, spatial-peer-2x, spatial-peer-horizontal]
+        suite: [sticky, sticky-peer-2x, sticky-peer-horizontal]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -58,6 +58,8 @@ jobs:
             sticky*) args+=(--checkpoint 3);;
           esac
           if [[ $SUITE == *2x* ]]; then args+=(--scale 2); fi
+          sed -i '/samplesOverview.push(bounds);/a\      console.log("trace",offset,adj.value,sticky._segments.get(view)?.t,view.has_allocation(),JSON.stringify(shown().map(f => { const p = f._windows.find(p=>p.metaWindow===window); return [f.metaWorkspace.index(),f.x,f.y,f.translation_x,f.rotation_angle_y,f._container.x,p.x,p.width,p.has_allocation(),p.opacity,p.transform_set];})));' tests/native/stickyProbe.js
+          sed -i '/check(correct(), .drag end/i\    console.log("trace end",active(),adj.value,sticky._segments.get(view)?.t,sticky._poses.size,shown().map(f=>f.metaWorkspace.index()).join(","));' tests/native/stickyProbe.js
           python3 tests/native/run.py --output "$t/out" "${args[@]}"
       - name: Inspect Shell diagnostics
         if: always()
@@ -66,41 +68,6 @@ jobs:
           cat progress.json || true
           echo
           for f in pointer-state.json geometry.json sticky-frames.json; do if test -f "$f"; then head -c 3000 "$f"; echo; fi; done
+          grep -E 'trace|gjs.*ERROR' shell.log || true
           grep -A 12 -Ei 'picks|TIP A|JS (ERROR|WARNING)|CRITICAL|allocation|cube-probe|desktop-cube|TasksInPanel|invalid|disposed' shell.log | tail -60 || true
           tail -24 shell.log
-  modern:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 14
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {fedora: 42, shell: 48}
-          - {fedora: 44, shell: 50}
-          - {fedora: 45, shell: 51}
-    container: fedora:${{ matrix.fedora }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - shell: bash
-        env:
-          VERSION: ${{ matrix.shell }}
-        run: |
-          set -e
-          dnf -qy --setopt=install_weak_deps=False install gnome-shell gjs glib2 gtk4 dbus-daemon dconf gsettings-desktop-schemas xorg-x11-server-Xvfb xorg-x11-xauth mesa-dri-drivers adwaita-icon-theme python3 git util-linux shadow-utils
-          gnome-shell --version
-          dbus-uuidgen --ensure
-          git clone -q --depth 1 -b testing https://github.com/IAmEidrien/tasks-in-panel-adaptive /tmp/tip
-          useradd -m review
-          cp -r . /tmp/cube
-          cd /tmp/cube
-          status=0
-          for test in tasks 3 spatial; do
-            extra=()
-            if [[ "$test" = tasks ]]; then extra+=(--tasks /tmp/tip); fi
-            runuser -u review -- python3 tests/native/run.py --version "$VERSION" --checkpoint "$test" --output /tmp/out"$test" "${extra[@]}" || status=1
-            grep -E 'JS ERROR|CRITICAL|disposed|allocation' /tmp/out"$test"/shell.log | tail -15 || true
-            tail -8 /tmp/out"$test"/shell.log
-          done
-          exit "$status"

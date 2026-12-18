@@ -172,22 +172,22 @@ export class StickyPresentation {
   }
   _queuePlacement() {
     if (!this._enabled || this._placement) return;
-    this._placement = global.compositor.get_laters().add(Meta.LaterType.BEFORE_REDRAW, () => {
-      this._placement = 0;
-      for (const preview of this._poses.keys()) {
-        if (preview.opacity && !preview.inDrag)
-          this._placePreview(preview);
-      }
-      return GLib.SOURCE_REMOVE;
-    });
+    this._placement =
+      global.compositor.get_laters().add(Meta.LaterType.BEFORE_REDRAW, () => {
+        this._placement = 0;
+        for (const preview of this._poses.keys()) {
+          if (preview.opacity && !preview.inDrag) this._placePreview(preview);
+        }
+        return GLib.SOURCE_REMOVE;
+      });
   }
   _placePreview(near) {
     const view = near._workspace.get_parent();
     const span = this._segments.get(view);
     if (!span || span.a === span.b) return;
     const {a, b, t} = span;
-    const left = a._windows.find(p => p.metaWindow === near.metaWindow);
-    const right = b._windows.find(p => p.metaWindow === near.metaWindow);
+    const left      = a._windows.find(p => p.metaWindow === near.metaWindow);
+    const right     = b._windows.find(p => p.metaWindow === near.metaWindow);
     if (![left, right].every(p => p?.has_allocation() && p.width > 0 && p.height > 0))
       return;
     const mix = (x, y) => x + (y - x) * t;
@@ -412,8 +412,8 @@ export class StickyPresentation {
         if (!state.hidden.has(record.clone) && !window.showing_on_its_workspace())
           this._hide(state, record.clone);
         if (!state.hidden.has(record.clone)) continue;
-        record.clone.visible = state.hidden.get(record.clone).visible &&
-          window.showing_on_its_workspace();
+        record.clone.visible =
+          state.hidden.get(record.clone).visible && window.showing_on_its_workspace();
       } else if (onOverlay || window.is_on_all_workspaces() || state.clones.has(window)) {
         this._hide(state, record.clone);
         if (!byWindow.has(window)) byWindow.set(window, record);
@@ -456,7 +456,8 @@ export class StickyPresentation {
       visible.sort((a, b) => (ranks.get(a.source) || 0) - (ranks.get(b.source) || 0));
       let below = face._background ?? null;
       for (const {actor, source} of visible) {
-        actor.translation_z = face === state.overlay ? 0 :
+        actor.translation_z = face === state.overlay ?
+          0 :
           explode * (ranks.get(source) || 0) / Math.max(1, state.order.length);
         if (below)
           face.set_child_above_sibling(actor, below);
