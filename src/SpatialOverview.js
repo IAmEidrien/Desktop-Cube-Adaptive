@@ -9,7 +9,7 @@ import St from 'gi://St';
 import * as DND from 'resource:///org/gnome/shell/ui/dnd.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import {atEdge, oppositeSide, SIDES} from './spatialPolicy.js';
+import {atEdge, oppositeSide, SIDES, spatialGrid} from './spatialPolicy.js';
 
 const DOCKS = [
   'dash-to-dock-adaptive@eidrien.local', 'dash-to-dock@micxgx.gmail.com',
@@ -140,6 +140,17 @@ export class SpatialOverview {
     DND.addDragMonitor(this._monitor);
   }
 
+  grid(view) {
+    if (!this._engaged || !view.has_allocation() || !view._workspaces.length)
+      return null;
+    const {width, height} = view;
+    const vertical = global.workspace_manager.layout_rows === -1;
+    const rtl = view.text_direction === Clutter.TextDirection.RTL;
+    const [, natural] = view._workspaces[0].get_preferred_width(height);
+    return spatialGrid(width, height, natural / height, view._workspaces.length,
+                       vertical, rtl);
+  }
+
   _keepDragPreviewInLayout(window) {
     const display = Main.overview._overview.controls._workspacesDisplay;
     for (const outer of display._workspacesViews ?? []) {
@@ -156,12 +167,22 @@ export class SpatialOverview {
         // available for geometry, including when it has to snap back.
         const saved     = {preview, opacity: null};
         saved.dragActor = () => {
-          const [width, height] = preview.get_transformed_size();
-          const clone           = new Clutter.Clone({
+          // Hiding preview chrome can invalidate layout during drag-begin.
+          // get_transformed_size() then substitutes the natural window size.
+          // Extents project the last actual allocation even in that interval.
+          const {width, height} = preview.get_transformed_extents().size;
+          const clone = new Clutter.Clone({
             source: preview,
-            width: Number.isFinite(width) && width > 0 ? width : preview.width,
-            height: Number.isFinite(height) && height > 0 ? height : preview.height,
-                    });
+            width: Number.isFinite(width) && width > 0 ? width : preview.allocation.get_width(),
+            height: Number.isFinite(height) && height > 0 ? height : preview.allocation.get_height(),
+          });
+          // Native DND normally shrinks even an already scaled preview to
+          // a fixed maximum. This actor is already in stage coordinates.
+          const drag = preview._draggable;
+          if (drag?._dragActorMaxSize !== undefined) {
+            saved.maximum = drag._dragActorMaxSize;
+            drag._dragActorMaxSize = undefined;
+          }
           saved.opacity         = preview.opacity;
           saved.opacityChanged  = preview.connect('notify::opacity', () => {
             // The layout can change opacity while animating a minimized preview.
@@ -193,6 +214,8 @@ export class SpatialOverview {
 
     const {preview, opacity} = saved;
     preview.disconnect(saved.destroy);
+    if (saved.maximum !== undefined && preview._draggable?._dragActorMaxSize === undefined)
+      preview._draggable._dragActorMaxSize = saved.maximum;
     if (preview.getDragActor === saved.dragActor) delete preview.getDragActor;
     if (preview.getDragActorSource === saved.dragSource)
       delete preview.getDragActorSource;
@@ -415,6 +438,10 @@ export class SpatialOverview {
 
   _releaseLayout() {
     if (!this._engaged) return;
+    for (const outer of this._display._workspacesViews ?? []) {
+      const view = outer._workspacesView ?? outer;
+      for (const face of view._workspaces ?? []) face.translation_y = 0;
+    }
     this._engaged = false;
     this._target  = null;
     this._spread.disconnect(this._spreadSignal);

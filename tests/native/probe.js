@@ -377,23 +377,42 @@ export default class Probe extends Extension {
       global.get_current_time());
     await wait(600);
 
+    const geometry = [];
     const beginNativeDrag = async () => {
       const preview         = workspaces()[0]._windows.find(w => w.metaWindow === window);
       const parent          = preview.get_parent();
       const [x, y]          = preview.get_transformed_position();
       const [width, height] = preview.get_transformed_size();
-      move(x + width / 2, y + height / 2);
+      move(x + width * 0.4, y + height / 2);
       await wait(150);
-      move(x + width / 2, y + height / 2);
+      move(x + width * 0.4, y + height / 2);
       await wait(150);
       press();
       await wait(100);
-      move(x + width / 2 + 55, y + height / 2 + 35);
+      move(x + width * 0.4 + 35, y + height / 2 + 20);
       await wait(350);
       check(spatial.dragging, 'real pointer drag begins spatial tracking');
+      const drag = preview._draggable;
+      const size = drag._dragActor.get_transformed_size();
+      geometry.push({width, height, size, offset: [drag._dragOffsetX, drag._dragOffsetY]});
+      GLib.file_set_contents(`${root}/geometry.json`, JSON.stringify(geometry));
+      check(Math.abs(size[0] - width) < 3 && Math.abs(size[1] - height) < 3,
+            'native drag retains projected size');
+      check(Math.abs(drag._dragStartX + drag._dragOffsetX - x) < 3 &&
+            Math.abs(drag._dragStartY + drag._dragOffsetY - y) < 3,
+            'off-center grab retains its pointer offset');
       move(monitor.x + monitor.width / 2, monitor.y + 1);
-      await wait(400);
-      check(spatial.active, 'real pointer reaches activation edge');
+      for (let i = 0; i < 60 && spatial.progress !== 1; i++) await wait(40);
+      await wait(150);
+      check(spatial.progress === 1, 'real pointer reaches activation edge');
+      const boxes = workspaces().map(
+        w => [...w.get_transformed_position(), ...w.get_transformed_size()]);
+      geometry.push({boxes});
+      GLib.file_set_contents(`${root}/geometry.json`, JSON.stringify(geometry));
+      check(boxes.every(([bx, by, bw, bh]) => bw > monitor.width / 8 &&
+            bh > monitor.height / 10 && bx >= monitor.x - 1 && by >= monitor.y - 1 &&
+            bx + bw <= monitor.x + monitor.width + 1 &&
+            by + bh <= monitor.y + monitor.height + 1), 'usable on-screen drop targets');
       check(preview.get_parent() === parent && preview.opacity === 0 &&
               preview._draggable._dragActor !== preview,
             'spatial drag leaves its source in the workspace layout');
@@ -417,7 +436,17 @@ export default class Probe extends Extension {
             window.get_workspace().index() === 0,
           'cancelling restores the original preview without moving the window');
 
+    settings.set_boolean('hide-wallpaper', true);
+    const crowded = 'org.eidrien.CubeCrowd';
+    Gio.Subprocess.new(['gjs', '-m', `${root}/client.js`, crowded, '12'], 0);
+    for (let i = 0; i < 60 && workspaces()[0]._windows.length < 13; i++) await wait(100);
+    await wait(800);
+    check(workspaces()[0]._windows.length >= 13, 'crowded workspace populated');
     await beginNativeDrag();
+    check(geometry[3].boxes.every((box, i) =>
+             Math.abs(box[2] - geometry[1].boxes[i][2]) < 3 &&
+             Math.abs(box[3] - geometry[1].boxes[i][3]) < 3),
+          'window count does not reduce drop surfaces');
     const destination   = workspaces()[4];
     const [tx, ty]      = destination.get_transformed_position(),
                [tw, th] = destination.get_transformed_size();
