@@ -1,0 +1,69 @@
+# SPDX-FileCopyrightText: Eidrien
+# SPDX-License-Identifier: CC0-1.0
+name: Isolated Cube validation
+on:
+  push:
+    branches: [validation/cube-presentation]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [tip, spatial]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install GNOME runtime
+        run: |
+          sudo apt-get update -q >/dev/null
+          sudo apt-get -qq install --no-install-recommends gnome-shell gnome-session-bin gjs gir1.2-gtk-4.0 gir1.2-adw-1 xvfb xauth dbus-x11 dconf-cli libgl1-mesa-dri gsettings-desktop-schemas adwaita-icon-theme fonts-cantarell gettext libglib2.0-dev-bin sassc clang-format >/dev/null
+          gnome-shell --version
+          git clone -q --depth 1 -b validation/displayed-windows https://github.com/IAmEidrien/tasks-in-panel-adaptive "$RUNNER_TEMP/tip"
+          git -C "$RUNNER_TEMP/tip" rev-parse HEAD
+      - name: Validate
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: |
+          t=$RUNNER_TEMP
+          if [[ $SUITE = tip ]]; then
+            cd "$t/tip"
+            make check
+            python3 tests/native/run.py --output "$t/out"
+            exit
+          fi
+          python3 .github/scripts/validate.py
+          args=()
+          if [[ $SUITE == *peer* ]]; then
+            git clone -q --depth 1 https://github.com/G-dH/vertical-workspaces "$t/v"
+            git -C "$t/v" rev-parse HEAD
+            args+=(--vshell "$t/v")
+            if [[ $SUITE == *horizontal* ]]; then args+=(--axis horizontal); fi
+            if [[ $SUITE == spatial* ]]; then
+              git clone -q --depth 1 -b testing https://github.com/IAmEidrien/dash-to-dock-adaptive "$t/dock"
+              make -C "$t/dock" >/dev/null
+              args+=(--dock "$t/dock")
+            fi
+          fi
+          case "$SUITE" in
+            tasks*) args+=(--checkpoint tasks --tasks "$t/tip");;
+            sticky*) args+=(--checkpoint 3);;
+          esac
+          if [[ $SUITE == *2x* ]]; then args+=(--scale 2); fi
+          python3 tests/native/run.py --output "$t/out" "${args[@]}"
+      - name: Inspect Shell diagnostics
+        if: always()
+        run: |
+          cd "$RUNNER_TEMP/out" || exit 0
+          cat progress.json || true
+          echo
+          for f in pointer-state.json geometry.json sticky-frames.json; do if test -f "$f"; then head -c 3000 "$f"; echo; fi; done
+          grep -Ei 'JS (ERROR|WARNING)|CRITICAL|allocation|cube-probe|desktop-cube|TasksInPanel|invalid|disposed' shell.log | tail -60 || true
+          tail -24 shell.log
