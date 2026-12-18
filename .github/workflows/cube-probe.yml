@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [spatial, spatial-peer-2x, spatial-peer-horizontal]
+        suite: [sticky, sticky-peer-2x, spatial-peer-2x]
     steps:
       - uses: actions/checkout@v4
         with:

@@ -102,10 +102,11 @@ export class StickyPresentation {
     this.queue();
   }
   updateView(view, faces, cubeMode) {
-    const previous = this._segments.get(view);
+    const previous      = this._segments.get(view);
     const {from, to, t} = segment(view._scrollAdjustment.value, faces.length);
-    const settled = from === to &&
-      faces[from].metaWorkspace?.index() === global.workspace_manager.get_active_workspace_index();
+    const settled       = from === to &&
+      faces[from].metaWorkspace?.index() ===
+        global.workspace_manager.get_active_workspace_index();
     if (cubeMode < 0.999 || settled || !this._affected.size) {
       if (previous) {
         this._segments.delete(view);
@@ -118,6 +119,8 @@ export class StickyPresentation {
   }
   resetViews() {
     this._segments = new WeakMap();
+    if (this._placement) global.compositor.get_laters().remove(this._placement);
+    this._placement = 0;
     for (const preview of this._poses.keys()) this._restore(preview);
     this.queue();
   }
@@ -146,7 +149,7 @@ export class StickyPresentation {
         opacity: preview.opacity,
         focus: preview.can_focus,
         destroy: preview.connect('destroy', () => this._poses.delete(preview)),
-        allocation: preview.connect('notify::allocation', () => this.queue()),
+        allocation: preview.connect('notify::allocation', () => this._queuePlacement()),
       };
       this._poses.set(preview, saved);
     }
@@ -165,7 +168,27 @@ export class StickyPresentation {
     this._pose(left, near === left);
     this._pose(right, near === right);
     window._delegate = near;
-    if (![left, right].every(p => p.has_allocation() && p.width > 0 && p.height > 0))
+    this._queuePlacement();
+  }
+  _queuePlacement() {
+    if (!this._enabled || this._placement) return;
+    this._placement = global.compositor.get_laters().add(Meta.LaterType.BEFORE_REDRAW, () => {
+      this._placement = 0;
+      for (const preview of this._poses.keys()) {
+        if (preview.opacity && !preview.inDrag)
+          this._placePreview(preview);
+      }
+      return GLib.SOURCE_REMOVE;
+    });
+  }
+  _placePreview(near) {
+    const view = near._workspace.get_parent();
+    const span = this._segments.get(view);
+    if (!span || span.a === span.b) return;
+    const {a, b, t} = span;
+    const left = a._windows.find(p => p.metaWindow === near.metaWindow);
+    const right = b._windows.find(p => p.metaWindow === near.metaWindow);
+    if (![left, right].every(p => p?.has_allocation() && p.width > 0 && p.height > 0))
       return;
     const mix = (x, y) => x + (y - x) * t;
     place(near, view, {
@@ -235,7 +258,7 @@ export class StickyPresentation {
   }
   queue() {
     if (!this._enabled || this._later) return;
-    this._later = global.compositor.get_laters().add(Meta.LaterType.BEFORE_REDRAW, () => {
+    this._later = global.compositor.get_laters().add(Meta.LaterType.RESIZE, () => {
       this._later = 0;
       this._syncOverview();
       for (const [group, state] of this._groups) {
@@ -381,7 +404,17 @@ export class StickyPresentation {
           window === state.overlay._movingWindow ||
           window.get_window_type() === Meta.WindowType.DESKTOP)
         continue;
-      if (window.is_on_all_workspaces() || state.clones.has(window)) {
+      // Shell's own stationary group already handles pinned windows and
+      // the moving window. A separate proxy is needed only for membership
+      // changes since the animation's record snapshot was taken.
+      const onOverlay = record.clone.get_parent() === state.overlay;
+      if (onOverlay && window.is_on_all_workspaces()) {
+        if (!state.hidden.has(record.clone) && !window.showing_on_its_workspace())
+          this._hide(state, record.clone);
+        if (!state.hidden.has(record.clone)) continue;
+        record.clone.visible = state.hidden.get(record.clone).visible &&
+          window.showing_on_its_workspace();
+      } else if (onOverlay || window.is_on_all_workspaces() || state.clones.has(window)) {
         this._hide(state, record.clone);
         if (!byWindow.has(window)) byWindow.set(window, record);
       }
@@ -390,7 +423,7 @@ export class StickyPresentation {
       const pinned = window.is_on_all_workspaces();
       const faces  = group._workspaceGroups;
       const face   = pinned ?
-          faces[Math.round(Math.clamp(group.progress, 0, faces.length - 1))] :
+          state.overlay :
           faces.find(f => f._workspace?.index() === window.get_workspace()?.index());
       let clone    = state.clones.get(window);
       if (!clone) {
@@ -403,21 +436,17 @@ export class StickyPresentation {
         face.add_child(clone);
       }
       clone.visible = !!face && window.showing_on_its_workspace();
-      if (pinned && face) {
-        place(clone, group, {x: record.clone.x, y: record.clone.y, z: 0, sx: 1, sy: 1});
-      } else {
-        clone.set_transform(null);
-      }
+      if (pinned) clone.translation_z = 0;
     }
     for (const [window, clone] of state.clones)
       if (!byWindow.has(window)) {
         clone.destroy();
         state.clones.delete(window);
       }
-    // Preserve real stacking among sticky and ordinary clones. This also uses
-    // the same depth scale for both when Cube's explode effect is active.
+    // Native groups manage their own stacking unless a window changed groups.
+    if (!state.clones.size) return;
     const ranks = new Map(state.order.map((a, i) => [a, i + 1]));
-    for (const face of group._workspaceGroups) {
+    for (const face of [state.overlay, ...group._workspaceGroups]) {
       const visible =
         face._windowRecords.filter(r => r.clone.visible && r.clone.get_parent() === face)
           .map(r => ({actor: r.clone, source: r.windowActor}));
@@ -425,15 +454,18 @@ export class StickyPresentation {
         if (clone.get_parent() === face)
           visible.push({actor: clone, source: window.get_compositor_private()});
       visible.sort((a, b) => (ranks.get(a.source) || 0) - (ranks.get(b.source) || 0));
-      let below = face._background;
+      let below = face._background ?? null;
       for (const {actor, source} of visible) {
-        actor.translation_z =
+        actor.translation_z = face === state.overlay ? 0 :
           explode * (ranks.get(source) || 0) / Math.max(1, state.order.length);
-        face.set_child_above_sibling(actor, below);
+        if (below)
+          face.set_child_above_sibling(actor, below);
+        else
+          face.set_child_below_sibling(actor, null);
         below = actor;
       }
-      // The pinned plane is no longer parallel to this face. Retain the
-      // compositor's sibling order instead of sorting it as a tilted plane.
+      if (face !== state.overlay && explode > 0.001)
+        this._owner._depthSortWindowActors(face.get_children(), group._monitor.index);
     }
   }
   releaseDesktop() {

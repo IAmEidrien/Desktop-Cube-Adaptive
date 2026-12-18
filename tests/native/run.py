@@ -126,6 +126,8 @@ bus_pid=$!
 trap 'kill "$bus_pid" 2>/dev/null || true' EXIT
 dbus-run-session -- xvfb-run -a -s '-screen 0 1280x800x24 +extension GLX' python3 "$REVIEW_ROOT/session.py"
 '''
+if args.scale == 2:
+    session = session.replace('1280x800x24', '2560x1600x24')
 with (root / 'shell.log').open('w') as log:
     process = subprocess.Popen(['bash', '-c', session], env=env, stdout=log,
                                stderr=subprocess.STDOUT, start_new_session=True)

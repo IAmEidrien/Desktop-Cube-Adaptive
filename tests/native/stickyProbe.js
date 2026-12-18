@@ -63,8 +63,10 @@ export async function runSticky({root, cubeID, peerID, toggle, check, wait}) {
     for (const offset of [0.2, 0.48, 0.52, 0.8, 0.52, 0.48, 0.2, 0]) {
       adj.value = origin + offset;
       await wait(150);
-      if (offset) await until(() => shown().some(f => f._windows.some(
-          p => p.metaWindow === window && p.opacity && p.transform_set)));
+      if (offset)
+        await until(() =>
+                      shown().some(f => f._windows.some(p => p.metaWindow === window &&
+                                                          p.opacity && p.transform_set)));
       const previews = shown().flatMap(
         f => f._windows.filter(p => p.metaWindow === window && p.opacity > 0));
       check(previews.length === 1, 'one painted pinned preview throughout reversal');
@@ -175,10 +177,10 @@ export async function runSticky({root, cubeID, peerID, toggle, check, wait}) {
     const primary = groups.find(([g]) => g._monitor.index === window.get_monitor());
     check(!!primary, 'sticky monitor group exists');
     const [group, state] = primary;
-    const clone          = state.clones.get(window);
-    check(!!clone && clone.get_parent()._workspace.index() === active(),
-          'desktop sticky clone belongs to active face');
     const overlayRecord = state.overlay._windowRecords.find(r => r.windowActor === actor);
+    const clone = overlayRecord.clone;
+    check(clone.get_parent() === state.overlay && !state.clones.has(window),
+          'desktop reuses Shell sticky group');
     GLib.file_set_contents(`${root}/sticky-state.json`, JSON.stringify({
       initial: visible,
       beforePrepare,
@@ -188,11 +190,11 @@ export async function runSticky({root, cubeID, peerID, toggle, check, wait}) {
       active: active()
     }));
     check(
-      overlayRecord && !overlayRecord.clone.visible && actor.visible === beforePrepare,
-      'native overlay duplicate hidden without hiding source actor');
+      overlayRecord && overlayRecord.clone.visible && actor.visible === beforePrepare,
+      'native overlay remains visible without hiding source actor');
     const id = group._desktopCubeProgressID;
     controller._prepareWorkspaceSwitch();
-    check(group._desktopCubeProgressID === id && state.clones.get(window) === clone,
+    check(group._desktopCubeProgressID === id && !state.clones.has(window),
           'repeated prepare does not duplicate hooks or clones');
     await wait(150);
     const stationary = clone.get_transformed_position();
@@ -211,17 +213,16 @@ export async function runSticky({root, cubeID, peerID, toggle, check, wait}) {
           'desktop sticky-state change follows real membership');
     window.stick();
     await wait(100);
-    check(state.clones.get(window).get_parent() ===
-            group._workspaceGroups[Math.round(group.progress)],
-          'desktop resticking selects front face');
+    check(!state.clones.has(window) && clone.visible,
+          'desktop resticking restores the native overlay');
     window.minimize();
     await wait(120);
-    check(!state.clones.get(window).visible && !overlayRecord.clone.visible,
+    check(!state.clones.has(window) && !overlayRecord.clone.visible,
           'minimized sticky windows remain hidden in animation groups');
     window.unminimize();
     await wait(120);
-    check(state.clones.get(window).visible && !overlayRecord.clone.visible,
-          'unminimized sticky window returns only on its active face');
+    check(!state.clones.has(window) && overlayRecord.clone.visible,
+          'unminimized sticky window returns to the overlay');
     // Observe actor placement after native animation progress updates. Some
     // headless backends do not emit Stage::after-paint, so inspect the real
     // presentation actors at the integration boundary instead.
@@ -229,9 +230,10 @@ export async function runSticky({root, cubeID, peerID, toggle, check, wait}) {
     const sync         = sticky.syncDesktop;
     sticky.syncDesktop = function(g, ...args) {
       sync.call(this, g, ...args);
-      const c = this._groups.get(g)?.clones.get(window);
-      if (g._monitor.index === window.get_monitor() && c?.get_parent()?._workspace)
-        samples.push([g._workspaceGroups.indexOf(c.get_parent()), g.progress]);
+      const current = this._groups.get(g);
+      const record = current?.overlay._windowRecords.find(r => r.windowActor === actor);
+      if (g._monitor.index === window.get_monitor() && record)
+        samples.push([record.clone.visible && !current.clones.has(window), g.progress]);
     };
     const previous = active(),
           next     = (previous + 1) % global.workspace_manager.get_n_workspaces();
@@ -246,10 +248,8 @@ export async function runSticky({root, cubeID, peerID, toggle, check, wait}) {
     await until(() => animationDone);
     sticky.syncDesktop = sync;
     GLib.file_set_contents(`${root}/sticky-frames.json`, JSON.stringify(samples));
-    check(samples.length &&
-            samples.every(([index, progress]) =>
-                            index === Math.round(Math.clamp(progress, 0, 5))),
-          'native desktop animation keeps a single clone on the front face');
+    check(samples.length && samples.every(([single]) => single),
+          'native desktop animation keeps one stationary pinned clone');
     check(!sticky._groups.size, 'desktop finish releases presentation actors');
     global.force_animations = false;
     const reduced = new Gio.Settings({schema_id: 'org.gnome.desktop.interface'});
