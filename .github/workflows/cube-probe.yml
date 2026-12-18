@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [spatial, spatial-peer-2x, tip]
+        suite: [tasks, tasks-peer-2x]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -67,5 +67,5 @@ jobs:
           cat progress.json || true
           echo
           for f in pointer-state.json geometry.json sticky-frames.json; do if test -f "$f"; then head -c 3000 "$f"; echo; fi; done
-          grep -Ei 'picks|TIP A|JS (ERROR|WARNING)|CRITICAL|allocation|cube-probe|desktop-cube|TasksInPanel|invalid|disposed' shell.log | tail -60 || true
+          grep -A 12 -Ei 'picks|TIP A|JS (ERROR|WARNING)|CRITICAL|allocation|cube-probe|desktop-cube|TasksInPanel|invalid|disposed' shell.log | tail -60 || true
           tail -24 shell.log

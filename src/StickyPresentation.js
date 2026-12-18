@@ -174,6 +174,13 @@ export class StickyPresentation {
           // Native removal starts a pointer-polling layout-freeze timeout. This
           // programmatic handoff needs no freeze. Use its clone/layout removal
           // primitive and release the corresponding skip-taskbar handler.
+          // Shell normally gets a restack after a real window disappears.
+          // A task change has no such event. Unlink the sibling before
+          // removal can trigger a focus-out or overlay restack.
+          const removed = workspace._windows.find(p => p.metaWindow === window);
+          for (const other of workspace._windows)
+            if (other._stackAbove === removed)
+              other._stackAbove = removed._stackAbove ?? null;
           const clone = workspace._removeWindowClone(window);
           const id    = workspace._skipTaskbarSignals?.get(window);
           if (id) window.disconnect(id);

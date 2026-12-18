@@ -41,11 +41,20 @@ export async function runTasks({root, cubeID, peerID, toggle, check, wait}) {
   await set('group-windows', false);
   check(neither() && a.minimized && b.minimized && home.list_windows().includes(a),
         'only presentation changes when both tasks are available');
+  const panel = Main.layoutManager.panelBox;
+  const wasVisible = panel.visible;
+  panel.hide();
+  await wait(200);
+  check(neither(), 'panel concealment preserves displayed membership');
+  panel.visible = wasVisible;
   await set('group-windows', true);
   const targets = ext()._bar.members;
   check(targets.has(a) !== targets.has(b) && count(a) === Number(!targets.has(a)) &&
           count(b) === Number(!targets.has(b)),
         'grouped sibling stays accessible');
+  check(faces().every(f => f._windows.every(p =>
+          !p._stackAbove || f._windows.includes(p._stackAbove))),
+        'surviving previews only reference live stacking siblings');
   await set('show-focused-window', true);
   check(both(), 'filtered tasks restore both previews');
   await set('show-focused-window', false);
