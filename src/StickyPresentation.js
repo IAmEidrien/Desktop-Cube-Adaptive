@@ -31,9 +31,9 @@ export function segment(value, count) {
 // The common view still supplies pitch and the monitor's perspective.
 function place(actor, ancestor, rect) {
   const parent = actor.get_parent();
-  const face = parent.get_parent();
+  const face   = parent.get_parent();
   if (face.get_parent() !== ancestor) return;
-  const matrix = parent.get_transform().multiply(face.get_transform());
+  const matrix        = parent.get_transform().multiply(face.get_transform());
   const [ok, inverse] = matrix.inverse();
   if (!ok) return;
   const [px, py] = actor.get_pivot_point();
@@ -195,7 +195,7 @@ export class StickyPresentation {
     if (!left || !right) return;
     // An adjustment notification queues a layout. On some Shell versions
     // BEFORE_REDRAW runs before that layout, when x/y can still report zero.
-    const first = a.get_allocation_box();
+    const first  = a.get_allocation_box();
     const second = b.get_allocation_box();
     if (![left, right].every(p => p.width > 0 && p.height > 0)) return;
     const mix = (x, y) => x + (y - x) * t;

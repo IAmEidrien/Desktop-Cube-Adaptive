@@ -394,12 +394,21 @@ export default class Probe extends Extension {
       const hit = global.stage.get_actor_at_pos(Clutter.PickMode.REACTIVE,
                                                 ...global.get_pointer().slice(0, 2));
       GLib.file_set_contents(`${root}/pointer-state.json`, JSON.stringify({
-        x, y, width, height, pointer: global.get_pointer(), hit: String(hit),
-        parent: String(hit?.get_parent()), preview: String(preview),
+        x,
+        y,
+        width,
+        height,
+        pointer: global.get_pointer(),
+        hit: String(hit),
+        parent: String(hit?.get_parent()),
+        preview: String(preview),
       }));
       check(preview.contains(hit), 'off-center pointer reaches the intended window');
       press();
       await wait(100);
+      // Move across the drag threshold inside the preview, even on small tiles.
+      move(x + width * 0.4 + 25, y + height / 2);
+      await wait(80);
       move(x + width * 0.4 + 65, y + height / 2 + 45);
       for (let i = 0; i < 40 && !spatial.dragging; i++) await wait(40);
       await wait(150);
@@ -452,8 +461,15 @@ export default class Probe extends Extension {
           'cancelling restores the original preview without moving the window');
 
     settings.set_boolean('hide-wallpaper', true);
+    Main.overview.hide();
+    await wait(600);
     const crowded = 'org.eidrien.CubeCrowd';
-    Gio.Subprocess.new(['gjs', '-m', `${root}/client.js`, crowded, '12'], 0);
+    const crowd =
+      Gio.Subprocess.new(['gjs', '-m', `${root}/client.js`, crowded, '12'], 0);
+    for (let i = 0; i < 60 && global.get_window_actors().length < 13; i++)
+      await wait(100);
+    Main.overview.show();
+    await wait(1000);
     for (let i = 0; i < 60 && workspaces()[0]._windows.length < 13; i++) await wait(100);
     await wait(800);
     check(workspaces()[0]._windows.length >= 13, 'crowded workspace populated');
@@ -504,6 +520,7 @@ export default class Probe extends Extension {
     await wait(500);
     check(info.state === 1, 're-enable succeeds');
     Main.extensionManager.disableExtension(uuid);
+    crowd.force_exit();
     client.force_exit();
     this.save({pass: true, shell: Config.PACKAGE_VERSION});
   }
