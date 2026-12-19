@@ -91,24 +91,28 @@ export class StickyPresentation {
     this._connect(global.workspace_manager, 'active-workspace-changed',
                   () => this.queue());
     this._connect(Main.overview, 'shown', () => this.queue());
-    this._connect(Main.overview, 'hiding', () => this.resetViews());
+    this._connect(Main.overview, 'hiding', () => {
+      const handoff = this._poses.size > 0;
+      this.resetViews();
+      // Drop the measurement slot before the exit animation can paint it.
+      if (handoff) this._syncOverview(true);
+    });
     this._connect(Main.overview, 'window-drag-begin', (_o, w) => {
       this._dragged = w;
     });
-    const end = () => {
+    // Cancellation precedes native snapback. Retain its source until drag-end.
+    this._connect(Main.overview, 'window-drag-end', () => {
       this._dragged = null;
       this.resetViews();
       this.queue();
-    };
-    this._connect(Main.overview, 'window-drag-end', end);
-    this._connect(Main.overview, 'window-drag-cancelled', end);
+    });
     for (const actor of global.get_window_actors()) this._watch(actor.meta_window);
     this.queue();
   }
   updateView(view, faces, cubeMode) {
     const previous      = this._segments.get(view);
     const {from, to, t} = segment(view._scrollAdjustment.value, faces.length);
-    const settled       = from === to &&
+    const settled       = from === to && faces.length > 0 &&
       faces[from].metaWorkspace?.index() ===
         global.workspace_manager.get_active_workspace_index();
     if (cubeMode < 0.999 || settled || !this._affected.size) {
@@ -161,7 +165,7 @@ export class StickyPresentation {
     preview.can_focus = shown && saved.focus;
     Shell.util_set_hidden_from_pick(preview, !shown);
   }
-  _interpolate(window, view, span) {
+  _interpolate(window, span) {
     const {a, b, t} = span;
     const left      = a._windows.find(p => p.metaWindow === window);
     const right     = b._windows.find(p => p.metaWindow === window);
@@ -285,8 +289,8 @@ export class StickyPresentation {
     }
     return result;
   }
-  _syncOverview() {
-    if (this._enabled && !Main.overview.visibleTarget) return;
+  _syncOverview(closing = false) {
+    if (this._enabled && !Main.overview.visibleTarget && !closing) return;
     const workspaces = this._workspaces();
     const active     = global.workspace_manager.get_active_workspace_index();
     for (const preview of this._poses.keys()) {
@@ -342,7 +346,7 @@ export class StickyPresentation {
           const view = face.get_parent();
           const span = this._segments.get(view);
           if (span && span.a !== span.b)
-            this._interpolate(window, view, span);
+            this._interpolate(window, span);
           else
             window._delegate = face._windows.find(p => p.metaWindow === window);
         }

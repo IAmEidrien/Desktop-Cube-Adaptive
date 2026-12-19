@@ -200,6 +200,7 @@ export default class DesktopCube extends Extension {
       // remain.
       const faceCount = cubeWorkspaces.length;
       if (faceCount <= 1 && !spatial?.active) {
+        extensionThis._sticky?.updateView(this, cubeWorkspaces, 0);
         if (!needsDelegatedState) {
           extensionThis._origUpdateWorkspacesState.apply(this);
         }
@@ -243,6 +244,7 @@ export default class DesktopCube extends Extension {
       // The transition still unfolds smoothly because cubeMode approaches zero on the way
       // there, but once settled we leave visibility and input entirely to GNOME/V-Shell.
       if (appDrawerMode > 0.999) {
+        extensionThis._sticky?.updateView(this, cubeWorkspaces, 0);
         this._workspaces.forEach(w => extensionThis._spatial?.releaseFace(w));
         return;
       }

@@ -48,6 +48,18 @@ export async function runSticky({root, cubeID, peerID, toggle, check, wait}) {
     await wait(200);
     Main.overview.hide();
     await wait(500);
+    // Give the two endpoints different layout slots. Equal positions can
+    // conceal a discrete handoff or an incorrect scale at the midpoint.
+    const idPrefix = 'org.eidrien.CubeNeighbor';
+    const neighbors =
+      Gio.Subprocess.new(['gjs', '-m', `${root}/client.js`, idPrefix, '4'], 0);
+    const others = () => global.get_window_actors()
+                           .map(a => a.meta_window)
+                           .filter(w => w.title?.startsWith(idPrefix));
+    await until(() => others().length === 4);
+    check(others().length === 4, 'neighbor windows exist');
+    const neighbor = global.workspace_manager.get_workspace_by_index(active() + 1);
+    for (const other of others()) other.change_workspace(neighbor);
     window.stick();
     Main.overview.show();
     await wait(800);
@@ -80,9 +92,14 @@ export async function runSticky({root, cubeID, peerID, toggle, check, wait}) {
     view.endTouchGesture();
     await wait(400);
     GLib.file_set_contents(`${root}/geometry.json`, JSON.stringify(samplesOverview));
+    const start = samplesOverview[0], far = samplesOverview[3];
+    check(Math.hypot(start[0] - far[0], start[1] - far[1]) > 15,
+          'asymmetric layout moves the pinned preview');
     for (let i = 1; i < samplesOverview.length; i++) {
       const prev = samplesOverview[i - 1], current = samplesOverview[i];
-      check(Math.hypot(current[0] - prev[0], current[1] - prev[1]) < prev[2] / 3,
+      const change = Math.hypot(current[0] - prev[0], current[1] - prev[1],
+                                current[2] - prev[2], current[3] - prev[3]);
+      check(change < start[2] * (i === 2 || i === 5 ? 0.15 : 0.65),
             'pinned preview follows the gesture without a jump');
     }
     check(correct() && !sticky._poses.size, 'gesture reversal releases temporary poses');
@@ -318,6 +335,8 @@ export async function runSticky({root, cubeID, peerID, toggle, check, wait}) {
     Main.overview.hide();
     await wait(500);
     window.unstick();
+    neighbors.force_exit();
+    await until(() => !others().length);
     if (peer) await toggle(peerID, false);
   }
 }
