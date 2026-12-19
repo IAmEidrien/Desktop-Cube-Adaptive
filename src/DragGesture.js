@@ -44,6 +44,19 @@ const State = {
   ACTIVE: 2     // The gesture has been triggered and is in progress.
 };
 
+// Transparent workspace faces pass pointer picks through to these actors.
+export function isOverviewDragSource(source, group, overview) {
+  if (source === group || source instanceof Workspace ||
+      source.get_parent() instanceof Workspace)
+    return true;
+
+  const controls = overview.controls;
+  const display  = controls._workspacesDisplay;
+  return source === overview || source === controls || source === display ||
+    display._workspacesViews?.some(view =>
+                                     source === view || source === view._workspacesView);
+}
+
 // clang-format off
 export var DragGesture =
   GObject.registerClass({
@@ -155,8 +168,8 @@ export var DragGesture =
         // dragged, sometimes the window previews. So we make sure that we do only start
         // the gesture for events which originate from the given actor or from a
         // workspace's background.
-        if (Main.actionMode != Shell.ActionMode.OVERVIEW || source == this._actor ||
-            source.get_parent() instanceof Workspace) {
+        if (Main.actionMode != Shell.ActionMode.OVERVIEW ||
+            isOverviewDragSource(source, this._actor, Main.overview._overview)) {
           this._clickPos = event.get_coords();
           this._state    = State.PENDING;
         }
@@ -167,7 +180,10 @@ export var DragGesture =
 
     // Abort the pending state if the pointer leaves the actor.
     if (event.type() == Clutter.EventType.LEAVE && this._state == State.PENDING) {
-      this._cancel();
+      const related = event.get_related?.();
+      if (this._mode !== Shell.ActionMode.OVERVIEW || !related ||
+          !this._actor.contains(related))
+        this._cancel();
       return Clutter.EVENT_PROPAGATE;
     }
 
