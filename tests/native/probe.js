@@ -156,8 +156,10 @@ export default class Probe extends Extension {
             })),
                });
              });
+      let duration;
       try {
         start();
+        duration = spatial._spread?.get_transition('value')?.duration;
         for (let count = 0; count < 100 && !done(); count++) await wait(20);
         await wait(60);
       } finally {
@@ -179,7 +181,9 @@ export default class Probe extends Extension {
                                   .every(face => face.box.every(Number.isFinite) &&
                                            (!wallpaperHidden || face.wallpaper === 0))),
         `${label} frames have finite geometry and preserve wallpaper visibility`);
-      return interior.at(-1).elapsed;
+      // Software rendering can delay a sampled frame by more than the
+      // difference between speed settings. Compare Shell's actual timeline.
+      return duration ?? interior.at(-1).elapsed;
     };
     const shellSettings = new Gio.Settings({schema_id: 'org.gnome.desktop.interface'});
     const previousAnimations = shellSettings.get_boolean('enable-animations');
@@ -377,28 +381,72 @@ export default class Probe extends Extension {
       global.get_current_time());
     await wait(600);
 
+    const geometry        = [];
     const beginNativeDrag = async () => {
-      const preview         = workspaces()[0]._windows.find(w => w.metaWindow === window);
+      const face            = workspaces()[window.get_workspace().index()];
+      const preview         = face._windows.find(w => w.metaWindow === window);
       const parent          = preview.get_parent();
       const [x, y]          = preview.get_transformed_position();
       const [width, height] = preview.get_transformed_size();
-      move(x + width / 2, y + height / 2);
+      move(x + width * 0.4, y + height / 2);
       await wait(150);
-      move(x + width / 2, y + height / 2);
+      move(x + width * 0.4, y + height / 2);
       await wait(150);
+      const hit = global.stage.get_actor_at_pos(Clutter.PickMode.REACTIVE,
+                                                ...global.get_pointer().slice(0, 2));
+      GLib.file_set_contents(`${root}/pointer-state.json`, JSON.stringify({
+        x,
+        y,
+        width,
+        height,
+        pointer: global.get_pointer(),
+        hit: String(hit),
+        parent: String(hit?.get_parent()),
+        preview: String(preview),
+      }));
+      check(preview.contains(hit), 'off-center pointer reaches the intended window');
       press();
       await wait(100);
-      move(x + width / 2 + 55, y + height / 2 + 35);
-      await wait(350);
+      // Move across the drag threshold inside the preview, even on small tiles.
+      move(x + width * 0.4 + 25, y + height / 2);
+      await wait(80);
+      move(x + width * 0.4 + 65, y + height / 2 + 45);
+      for (let i = 0; i < 40 && !spatial.dragging; i++) await wait(40);
+      await wait(150);
       check(spatial.dragging, 'real pointer drag begins spatial tracking');
+      const drag = preview._draggable;
+      const size = drag._dragActor.get_transformed_size();
+      geometry.push(
+        {width, height, size, offset: [drag._dragOffsetX, drag._dragOffsetY]});
+      GLib.file_set_contents(`${root}/geometry.json`, JSON.stringify(geometry));
+      check(Math.abs(size[0] - width) < 3 && Math.abs(size[1] - height) < 3,
+            'native drag retains projected size');
+      check(Math.abs(drag._dragStartX + drag._dragOffsetX - x) < 3 &&
+              Math.abs(drag._dragStartY + drag._dragOffsetY - y) < 3,
+            'off-center grab retains its pointer offset');
       move(monitor.x + monitor.width / 2, monitor.y + 1);
-      await wait(400);
-      check(spatial.active, 'real pointer reaches activation edge');
+      for (let i = 0; i < 60 && spatial.progress !== 1; i++) await wait(40);
+      await wait(150);
+      check(spatial.progress === 1, 'real pointer reaches activation edge');
+      const boxes = workspaces().map(
+        w => [...w.get_transformed_position(), ...w.get_transformed_size()]);
+      geometry.push({boxes});
+      GLib.file_set_contents(`${root}/geometry.json`, JSON.stringify(geometry));
+      check(
+        boxes.every(([bx, by, bw, bh]) => bw > monitor.width / 8 &&
+                      bh > monitor.height / 10 && bx >= monitor.x - 1 &&
+                      by >= monitor.y - 1 && bx + bw <= monitor.x + monitor.width + 1 &&
+                      by + bh <= monitor.y + monitor.height + 1),
+        'usable on-screen drop targets');
       check(preview.get_parent() === parent && preview.opacity === 0 &&
               preview._draggable._dragActor !== preview,
             'spatial drag leaves its source in the workspace layout');
       return preview;
     };
+
+    const original = workspaces()[0]._windows.find(p => p.metaWindow === window);
+    const savedMax = original._draggable._dragActorMaxSize;
+
     const source               = await beginNativeDrag();
     const [restoreX, restoreY] = source._draggable._getRestoreLocation();
     const [sourceX, sourceY]   = source.get_transformed_position();
@@ -412,22 +460,51 @@ export default class Probe extends Extension {
     keyboard.notify_key(GLib.get_monotonic_time(), 1, Clutter.KeyState.RELEASED);
     release();
     await wait(900);
+    check(!spatial._dragPreview && source._draggable._dragActorMaxSize === savedMax,
+          'snapback releases the drag clone and restores native sizing');
     check(!spatial.active && !source.inDrag && source.opacity > 0 &&
             source.get_parent() === workspaces()[0]._container &&
             window.get_workspace().index() === 0,
           'cancelling restores the original preview without moving the window');
 
+    settings.set_boolean('hide-wallpaper', true);
+    Main.overview.hide();
+    await wait(600);
+    const crowded = 'org.eidrien.CubeCrowd';
+    const crowd =
+      Gio.Subprocess.new(['gjs', '-m', `${root}/client.js`, crowded, '12'], 0);
+    for (let i = 0; i < 60 && global.get_window_actors().length < 13; i++)
+      await wait(100);
+    Main.overview.show();
+    await wait(1000);
+    for (let i = 0; i < 60 && workspaces()[0]._windows.length < 13; i++) await wait(100);
+    await wait(800);
+    check(workspaces()[0]._windows.length >= 13, 'crowded workspace populated');
     await beginNativeDrag();
-    const destination   = workspaces()[4];
-    const [tx, ty]      = destination.get_transformed_position(),
-               [tw, th] = destination.get_transformed_size();
-    move(tx + tw / 2, ty + th / 2);
-    await wait(150);
-    pointer.notify_button(GLib.get_monotonic_time(), 1, Clutter.ButtonState.RELEASED);
-    await wait(900);
+    check(geometry[3].boxes.every((box, i) =>
+                                    Math.abs(box[2] - geometry[1].boxes[i][2]) < 3 &&
+                                    Math.abs(box[3] - geometry[1].boxes[i][3]) < 3),
+          'window count does not reduce drop surfaces');
+    const dropOn = async destination => {
+      const [tx, ty] = destination.get_transformed_position();
+      const [tw, th] = destination.get_transformed_size();
+      move(tx + tw / 2, ty + th / 2);
+      await wait(150);
+      release();
+      await wait(900);
+    };
+    await dropOn(workspaces()[4]);
     check(window.get_workspace().index() === 4,
           'real pointer drop reaches distant workspace');
     check(!spatial.active && !spatial.dragging, 'real pointer drop restores Cube');
+    window.get_workspace().activate(global.get_current_time());
+    await wait(1000);
+    check(Math.abs(workspaces()[4].rotation_angle_y) < 0.01,
+          'destination faces the pointer after the drop and switch');
+    await beginNativeDrag();
+    await dropOn(workspaces()[0]);
+    check(window.get_workspace().index() === 0 && !spatial.active,
+          'real return drop reaches the occupied workspace');
     spatial.begin(window);
     spatial.show(0);
     await wait(300);
@@ -455,11 +532,13 @@ export default class Probe extends Extension {
     check(
       !spatial.active && !spatial.dragging && !spatial._edgeTimer && !spatial._finishIdle,
       'disable clears spatial state');
+    check(!cube._disconnectScroll, 'disable removes scroll reconciliation');
     check(display._fitModeAdjustment.value === oldFit, 'disable restores fit adjustment');
     Main.extensionManager.enableExtension(uuid);
     await wait(500);
     check(info.state === 1, 're-enable succeeds');
     Main.extensionManager.disableExtension(uuid);
+    crowd.force_exit();
     client.force_exit();
     this.save({pass: true, shell: Config.PACKAGE_VERSION});
   }

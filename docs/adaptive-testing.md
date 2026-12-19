@@ -120,11 +120,32 @@ wallpaper visibility and reduced-motion completion. Use both V-Shell
 orientations with thumbnails disabled to exercise the animation speed cases.
 The frame data describes native actors. Pixel-level flashes, theme appearance
 and depth ordering still need visual review of a running compositor.
-These new cases are pending native execution. Prior compatibility results
-above apply to the earlier candidate. Review the light and dark Shell
-palettes, overlapping faces, occupied and empty destinations, multiple
-monitors, and combinations with Blur My Shell and Dash to Dock Adaptive
-during native validation.
+
+### Spatial grid and drag geometry
+
+The spatial layout gives Shell enough space to lay out each native workspace
+before scaling the whole face into a grid cell. This keeps fixed preview chrome
+from consuming the drop area as more windows open. The grid uses monitor
+geometry, workspace orientation and workspace count. It is active only during
+spatial presentation. The existing drag threshold and dwell delay
+still apply. Shell handles drops and cancellation.
+
+The drag clone starts at the projected extents of the allocated preview.
+After preview chrome disappears, the preferred size can briefly describe the
+full client window. Using the extents keeps the clone at its on-screen size and
+allows native DND to retain the original grab point. Shell's drag size limit
+is suspended for this clone and restored when the source is released.
+
+The spatial probe logs preview dimensions, drag sizes, offsets and target
+bounds in `geometry.json`. It compares one and thirteen GTK windows on the
+source workspace, exercises Escape snapback, and drags to an empty workspace
+and back to the crowded one with the wallpaper hidden.
+
+A workspace switch while the view awaits allocation can skip Shell's normal
+scroll update. The display adjustment listener checks the position used by
+each mapped cube view after Shell processes the change and refreshes only
+stale transforms. Workspace comparisons use object identity during dynamic
+collection, when removed workspaces can already lack a valid index.
 
 ## Panel task membership
 
@@ -158,3 +179,27 @@ adjustment forward and back between unequal layouts, samples stage geometry in
 progress and overlay visibility in `sticky-frames.json`. These tests exercise
 Shell actors and virtual input. A physical touchpad and visual inspection of
 overlapping windows are still needed to assess smoothness and occlusion.
+
+## Native regression coverage for workspace presentation
+
+GNOME Shell 46.0 passed task membership, pinned presentation and spatial
+dragging in isolated nested Wayland sessions at 1× and 2×. The task tests used
+a matching Tasks in Panel Adaptive checkout and exercised both enable orders.
+The 2× peer run used V-Shell's vertical layout. Both V-Shell orientations
+passed the pinned and spatial probes with thumbnails disabled. The spatial
+peer runs also loaded Dash to Dock Adaptive. A separate lifecycle run toggled
+V-Shell and Cube in both orders and checked restoration of the Shell methods.
+
+With six workspaces at 2× in the vertical peer run, the measured destination
+was 656 × 394 stage pixels with either one or thirteen source windows.
+The crowded preview measured 389.9 × 272.9 before the grab and the native
+drag clone measured 390.2 × 273.1. The probe checks every destination and
+allows three pixels of rounding error for dimensions and grab offsets.
+
+Shell 48.8 (nested Wayland), 50.6 and 51.2 (headless Wayland) passed all
+three probes at 1× without V-Shell or a dock. The spatial probe also passed
+on 51.2 with two virtual monitors, including the secondary native drop and
+fit restoration. Minimal runtime logs include missing login1 service warnings.
+The tests use GTK clients, virtual input and software rendering. They leave
+physical gestures, mixed-scale hardware, X11, Shell 45, 47 and 49, and
+visual checks with Blur My Shell unverified for this change.

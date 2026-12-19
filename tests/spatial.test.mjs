@@ -10,7 +10,7 @@ function load(file, names, globals = {}) {
     .replace(/^import .*;$/gm, '').replace(/export (class|function|const|var)/g, '$1');
   return vm.runInNewContext(`(()=>{${code}; return {${names.join(',')}};})()`, globals);
 }
-const policy = load('src/spatialPolicy.js', ['SIDES', 'oppositeSide', 'atEdge']);
+const policy = load('src/spatialPolicy.js', ['SIDES', 'oppositeSide', 'atEdge', 'spatialGrid']);
 class Signals {
   handlers = new Map(); next = 1;
   connect(name, fn) {const id = this.next++; this.handlers.set(id, {name, fn}); return id;}
@@ -238,7 +238,10 @@ test('spatial cancellation leaves the drag source allocated through native snapb
   const window = {};
   const preview = Object.assign(new Signals(), {
     metaWindow: window, inDrag: true, opacity: 190,
-    get_transformed_size: () => [220, 130],
+    get_transformed_size: () => [1920, 1080],
+    get_transformed_extents: () => ({size: {width: 220, height: 130}}),
+    allocation: {get_width: () => 220, get_height: () => 130},
+    _draggable: {_dragActorMaxSize: 256},
   });
   preview._delegate = preview;
   f.display._workspacesViews = [{_workspaces: [{_windows: [preview]}]}];
@@ -247,6 +250,8 @@ test('spatial cancellation leaves the drag source allocated through native snapb
   const clone = preview.getDragActor();
   assert.equal(clone.source, preview);
   assert.equal(clone.width, 220);
+  assert.equal(clone.height, 130);
+  assert.equal(preview._draggable._dragActorMaxSize, undefined);
   assert.equal(preview.opacity, 0);
   assert.equal(preview.hiddenFromPick, true);
   preview.opacity = 210;
@@ -261,6 +266,7 @@ test('spatial cancellation leaves the drag source allocated through native snapb
   assert.equal(preview.opacity, 0);
   f.overview.emit('window-drag-end', window);
   assert.equal(preview.opacity, 210);
+  assert.equal(preview._draggable._dragActorMaxSize, 256);
   assert.equal(preview.hiddenFromPick, false);
   assert.equal(preview.handlers.size, 0);
   assert.equal(preview.getDragActor, undefined);
@@ -289,5 +295,27 @@ test('pinned preview endpoints follow scroll position through jumps and reversal
     const {from, to, t} = segment(value, 4);
     assert.ok(from >= 0 && to <= 3 && to - from <= 1);
     assert.equal(from + t, Math.max(0, Math.min(value, 3)));
+  }
+});
+
+test('spatial cells fit projected bounds without shrinking native layouts', () => {
+  for (const count of [2, 4, 6, 12, 20]) {
+    for (const vertical of [false, true]) for (const rtl of [false, true]) {
+      const {spacing, scale, cells} = policy.spatialGrid(1200, 600, 2, count, vertical, rtl);
+      const span = vertical ? 600 : 1200;
+      const size = (span - spacing * (count + 1)) / count;
+      assert.ok(Math.abs(size - span) < 0.01);
+      const boxes = cells.map(({x, y}, i) => {
+        const center = spacing + size / 2 + (rtl ? count - 1 - i : i) * (size + spacing);
+        return [x + (vertical ? 600 : center), y + (vertical ? center : 300)];
+      });
+      assert.ok(scale >= 0.9 / Math.ceil(Math.sqrt(count)));
+      for (const [i, [x, y]] of boxes.entries()) {
+        assert.ok(x >= 600 * scale && x <= 1200 - 600 * scale);
+        assert.ok(y >= 300 * scale && y <= 600 - 300 * scale);
+        for (const [a, b] of boxes.slice(i + 1))
+          assert.ok(Math.abs(x - a) >= 1200 * scale || Math.abs(y - b) >= 600 * scale);
+      }
+    }
   }
 });

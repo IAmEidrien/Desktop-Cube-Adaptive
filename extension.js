@@ -154,7 +154,7 @@ export default class DesktopCube extends Extension {
         extensionThis._origGetSpacing.apply(this, [box, fitMode, vertical]);
 
       if (fitMode == FitMode.ALL) {
-        return origValue;
+        return extensionThis._spatial?.grid(this, box)?.spacing ?? origValue;
       }
 
       // Compute the negative spacing required by the 3D arrangement. For horizontal
@@ -166,9 +166,29 @@ export default class DesktopCube extends Extension {
       const overlapValue = -faceWidth;
 
       // Blend between the negative overlap-spacing / spire pitch and the normal value.
-      const cubeMode = extensionThis._getCubeMode(this);
+      const cubeMode =
+        extensionThis._spatial?.active ? 1 : extensionThis._getCubeMode(this);
       return Util.lerp(origValue, overlapValue, cubeMode);
     };
+
+    // After a drop Shell can skip a scroll update while the view awaits
+    // allocation. Fit-single faces overlap, so a later allocation alone
+    // cannot turn the destination face toward the pointer. Repair only
+    // missed transforms, leaving workspace activation to Shell.
+    const positions        = new WeakMap();
+    const display          = Main.overview._overview.controls._workspacesDisplay;
+    const scroll           = display._scrollAdjustment;
+    const changed          = scroll.connect_after('notify::value', () => {
+      if (!Main.overview.visibleTarget || this._isAppGridActive()) return;
+      for (const outer of display._workspacesViews) {
+        const view = outer._workspacesView ?? outer;
+        if (view.mapped &&
+            view._updateWorkspacesState === this._cubeUpdateWorkspacesState &&
+            positions.get(view) !== scroll.value)
+          view._updateWorkspacesState();
+      }
+    });
+    this._disconnectScroll = () => scroll.disconnect(changed);
 
     // This is the main method which is called whenever the workspaces need to be
     // repositioned.
@@ -308,6 +328,7 @@ export default class DesktopCube extends Extension {
                               centerDepth, this._monitorIndex)
           .map(value => value * (1 - spread));
 
+      const grid = spatial?.grid(this);
       // Now loop through the visible cube faces and compute the individual rotations.
       cubeWorkspaces.forEach((w, index) => {
         // First update the corner radii. In a vertical layout, V-Shell owns the
@@ -361,7 +382,15 @@ export default class DesktopCube extends Extension {
         const scale = extensionThis._isVerticalWorkspaceLayout() && spatial?.active ?
           Util.lerp(w.scale_x, 1, spread) :
           Util.lerp(1, 0.94, Math.abs(dist) * appDrawerMode);
-        w.set_scale(scale, scale);
+        const cell  = grid?.cells[index];
+        if (cell) {
+          w.translation_x += spread * cell.x;
+          w.translation_y = spread * cell.y;
+          const size      = Util.lerp(scale, grid.scale, spread);
+          w.set_scale(size, size);
+        } else {
+          w.set_scale(scale, scale);
+        }
 
         // Now we add some depth separation between the window clones. If the explode
         // factor becomes too small, the depth sorting becomes non-deterministic.
@@ -394,6 +423,7 @@ export default class DesktopCube extends Extension {
       // The depth-sorting of cube faces is quite simple, we sort them by increasing
       // rotation angle so that they are drawn back-to-front.
       extensionThis._depthSortCubeFaces(cubeWorkspaces);
+      positions.set(this, this._scrollAdjustment.value);
       extensionThis._sticky?.updateView(this, cubeWorkspaces, cubeMode);
     };
 
@@ -1072,6 +1102,8 @@ export default class DesktopCube extends Extension {
   // This function could be called after the extension is uninstalled, disabled in GNOME
   // Tweaks, when you log out or when the screen locks.
   disable() {
+    this._disconnectScroll?.();
+    this._disconnectScroll = null;
     this._releaseOwnedAnimation();
     this._sticky?.destroy();
     this._sticky = null;
