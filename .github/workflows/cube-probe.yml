@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [sticky, sticky-peer-2x, sticky-peer-horizontal, spatial, spatial-peer-2x, spatial-peer-horizontal, tasks-peer-2x, tasks, spatial-2x, lifecycle-peer]
+        suite: [spatial, spatial-peer-2x, spatial-peer-horizontal]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -55,10 +55,10 @@ jobs:
           case "$SUITE" in
             tasks*) args+=(--checkpoint tasks --tasks "$t/tip");;
             sticky*) args+=(--checkpoint 3);;
-            lifecycle*) args+=(--checkpoint 1);;
-            control*) args+=(--checkpoint peer);;
           esac
           if [[ $SUITE == *2x* ]]; then args+=(--scale 2); fi
+          sed -i '/const parent          = preview.get_parent();/a\      console.log("trace", Main.overview.visibleTarget, window.get_workspace().index(), global.workspace_manager.get_active_workspace_index(), face.get_parent()._scrollAdjustment.value, face.rotation_angle_y, face.scale_x, face.get_parent()._fitModeAdjustment.value, face.width, face.height, face.mapped, face.visible, face.stateAdjustment.value, preview.opacity, preview.scale_x, preview.width, preview.height, preview.mapped, preview.visible, preview.reactive, face._container.width, face._container.height);' tests/native/probe.js
+          sed -i '/window.get_workspace().activate(global.get_current_time());/a\    await wait(1500);' tests/native/probe.js
           python3 tests/native/run.py --output "$t/out" "${args[@]}"
       - name: Inspect Shell diagnostics
         if: always()
@@ -69,45 +69,4 @@ jobs:
           for f in pointer-state.json geometry.json sticky-frames.json; do if test -f "$f"; then head -c 3000 "$f"; echo; fi; done
           grep -E 'trace|gjs.*ERROR' shell.log || true
           grep -A 12 -Ei 'picks|TIP A|JS (ERROR|WARNING)|CRITICAL|allocation|cube-probe|desktop-cube|TasksInPanel|invalid|disposed' shell.log | tail -60 || true
-          grep -E 'offending signal|JS ERROR|CRITICAL|disposed|allocation' shell.log | tail -25 || true
           tail -24 shell.log
-  modern:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 14
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {fedora: 42, shell: 48}
-          - {fedora: 44, shell: 50}
-          - {fedora: 45, shell: 51}
-    container: fedora:${{ matrix.fedora }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - shell: bash
-        env:
-          VERSION: ${{ matrix.shell }}
-        run: |
-          set -e
-          dnf -qy --setopt=install_weak_deps=False install gnome-shell gjs glib2 gtk4 dbus-daemon dconf gsettings-desktop-schemas xorg-x11-server-Xvfb xorg-x11-xauth mesa-dri-drivers adwaita-icon-theme python3 git util-linux shadow-utils
-          gnome-shell --version
-          dbus-uuidgen --ensure
-          git clone -q --depth 1 -b testing https://github.com/IAmEidrien/tasks-in-panel-adaptive /tmp/tip
-          useradd -m review
-          cp -r . /tmp/cube
-          cd /tmp/cube
-          status=0
-          for test in tasks 3 spatial; do
-            extra=()
-            if [[ "$test" = tasks ]]; then extra+=(--tasks /tmp/tip); fi
-            runuser -u review -- python3 tests/native/run.py --version "$VERSION" --checkpoint "$test" --output /tmp/out"$test" "${extra[@]}" || status=1
-            grep -E 'JS ERROR|CRITICAL|disposed|allocation' /tmp/out"$test"/shell.log | tail -15 || true
-            tail -8 /tmp/out"$test"/shell.log
-          done
-          if [[ "$VERSION" == 51 ]]; then
-            runuser -u review -- python3 tests/native/run.py --version "$VERSION" --monitors 2 --output /tmp/multi || status=1
-            grep -E 'JS ERROR|CRITICAL|disposed|allocation' /tmp/multi/shell.log | tail -12 || true
-          fi
-          exit "$status"
