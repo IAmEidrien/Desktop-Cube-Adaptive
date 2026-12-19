@@ -443,6 +443,10 @@ export default class Probe extends Extension {
             'spatial drag leaves its source in the workspace layout');
       return preview;
     };
+
+    const original = workspaces()[0]._windows.find(p => p.metaWindow === window);
+    const savedMax = original._draggable._dragActorMaxSize;
+
     const source               = await beginNativeDrag();
     const [restoreX, restoreY] = source._draggable._getRestoreLocation();
     const [sourceX, sourceY]   = source.get_transformed_position();
@@ -456,6 +460,8 @@ export default class Probe extends Extension {
     keyboard.notify_key(GLib.get_monotonic_time(), 1, Clutter.KeyState.RELEASED);
     release();
     await wait(900);
+    check(!spatial._dragPreview && source._draggable._dragActorMaxSize === savedMax,
+          'snapback releases the drag clone and restores native sizing');
     check(!spatial.active && !source.inDrag && source.opacity > 0 &&
             source.get_parent() === workspaces()[0]._container &&
             window.get_workspace().index() === 0,
@@ -526,6 +532,7 @@ export default class Probe extends Extension {
     check(
       !spatial.active && !spatial.dragging && !spatial._edgeTimer && !spatial._finishIdle,
       'disable clears spatial state');
+    check(!cube._disconnectScroll, 'disable removes scroll reconciliation');
     check(display._fitModeAdjustment.value === oldFit, 'disable restores fit adjustment');
     Main.extensionManager.enableExtension(uuid);
     await wait(500);

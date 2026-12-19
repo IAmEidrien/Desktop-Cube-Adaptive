@@ -175,14 +175,15 @@ export default class DesktopCube extends Extension {
     // allocation. Fit-single faces overlap, so a later allocation alone
     // cannot turn the destination face toward the pointer. Repair only
     // missed transforms, leaving workspace activation to Shell.
-    const positions = new WeakMap();
-    const display   = Main.overview._overview.controls._workspacesDisplay;
-    const scroll    = display._scrollAdjustment;
-    const changed   = scroll.connect_after('notify::value', () => {
+    const positions        = new WeakMap();
+    const display          = Main.overview._overview.controls._workspacesDisplay;
+    const scroll           = display._scrollAdjustment;
+    const changed          = scroll.connect_after('notify::value', () => {
       if (!Main.overview.visibleTarget || this._isAppGridActive()) return;
       for (const outer of display._workspacesViews) {
         const view = outer._workspacesView ?? outer;
-        if (view.mapped && view._updateWorkspacesState === this._cubeUpdateWorkspacesState &&
+        if (view.mapped &&
+            view._updateWorkspacesState === this._cubeUpdateWorkspacesState &&
             positions.get(view) !== scroll.value)
           view._updateWorkspacesState();
       }

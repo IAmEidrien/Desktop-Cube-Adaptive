@@ -112,9 +112,10 @@ export class StickyPresentation {
   updateView(view, faces, cubeMode) {
     const previous      = this._segments.get(view);
     const {from, to, t} = segment(view._scrollAdjustment.value, faces.length);
-    const settled       = from === to && faces.length > 0 &&
-      faces[from].metaWorkspace?.index() ===
-        global.workspace_manager.get_active_workspace_index();
+    // A drop can empty a dynamic workspace. Its actor may outlive its
+    // Mutter index during workspace collection, so compare live identities.
+    const settled = from === to &&
+      faces[from]?.metaWorkspace === global.workspace_manager.get_active_workspace();
     if (cubeMode < 0.999 || settled || !this._affected.size) {
       if (previous) {
         this._segments.delete(view);
@@ -146,9 +147,8 @@ export class StickyPresentation {
   _onFace(window, face) {
     const span = this._segments.get(face.get_parent());
     if (span && window.is_on_all_workspaces()) return span.a === face || span.b === face;
-    return stickyOnFace(window.is_on_all_workspaces(),
-                        face.metaWorkspace?.index() ?? null,
-                        global.workspace_manager.get_active_workspace_index());
+    return stickyOnFace(window.is_on_all_workspaces(), face.metaWorkspace ?? null,
+                        global.workspace_manager.get_active_workspace());
   }
   _restore(preview) {
     const saved = this._poses.get(preview);
@@ -303,7 +303,7 @@ export class StickyPresentation {
   _syncOverview(closing = false) {
     if (this._enabled && !Main.overview.visibleTarget && !closing) return;
     const workspaces = this._workspaces();
-    const active     = global.workspace_manager.get_active_workspace_index();
+    const active     = global.workspace_manager.get_active_workspace();
     for (const preview of this._poses.keys()) {
       const face = preview._workspace;
       const span = this._segments.get(face.get_parent());
@@ -313,8 +313,8 @@ export class StickyPresentation {
     }
     // Add the destination before removing obsolete previews. The entire handoff
     // happens before redraw, and an in-progress native DND source is retained.
-    workspaces.sort((a, b) => (b.metaWorkspace?.index() === active) -
-                      (a.metaWorkspace?.index() === active));
+    workspaces.sort((a, b) =>
+                      (b.metaWorkspace === active) - (a.metaWorkspace === active));
     for (const window of this._affected) {
       if (this._enabled &&
           (window === this._dragged ||
@@ -448,7 +448,7 @@ export class StickyPresentation {
       const faces  = group._workspaceGroups;
       const face   = pinned ?
           state.overlay :
-          faces.find(f => f._workspace?.index() === window.get_workspace()?.index());
+          faces.find(f => f._workspace === window.get_workspace());
       let clone    = state.clones.get(window);
       if (!clone) {
         clone = new Clutter.Clone({source: record.windowActor, reactive: false});
