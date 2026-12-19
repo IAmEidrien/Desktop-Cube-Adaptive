@@ -446,10 +446,9 @@ export class StickyPresentation {
     for (const [window, record] of byWindow) {
       const pinned = window.is_on_all_workspaces();
       const faces  = group._workspaceGroups;
-      const face   = pinned ?
-          state.overlay :
-          faces.find(f => f._workspace === window.get_workspace());
-      let clone    = state.clones.get(window);
+      const face =
+        pinned ? state.overlay : faces.find(f => f._workspace === window.get_workspace());
+      let clone = state.clones.get(window);
       if (!clone) {
         clone = new Clutter.Clone({source: record.windowActor, reactive: false});
         state.clones.set(window, clone);

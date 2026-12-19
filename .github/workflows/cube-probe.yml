@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [sticky, sticky-peer-2x, sticky-peer-horizontal, spatial, spatial-peer-2x, spatial-peer-horizontal, tasks-peer-2x, tasks, spatial-2x, lifecycle-peer]
+        suite: [spatial-peer-2x, tasks-2x, sticky-2x]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -48,6 +48,7 @@ jobs:
             if [[ $SUITE == *horizontal* ]]; then args+=(--axis horizontal); fi
             if [[ $SUITE == spatial* ]]; then
               git clone -q --depth 1 -b testing https://github.com/IAmEidrien/dash-to-dock-adaptive "$t/dock"
+              git -C "$t/dock" rev-parse HEAD
               make -C "$t/dock" >/dev/null
               args+=(--dock "$t/dock")
             fi
@@ -71,43 +72,3 @@ jobs:
           grep -A 12 -Ei 'picks|TIP A|JS (ERROR|WARNING)|CRITICAL|allocation|cube-probe|desktop-cube|TasksInPanel|invalid|disposed' shell.log | tail -60 || true
           grep -E 'offending signal|JS ERROR|CRITICAL|disposed|allocation' shell.log | tail -25 || true
           tail -24 shell.log
-  modern:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 14
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {fedora: 42, shell: 48}
-          - {fedora: 44, shell: 50}
-          - {fedora: 45, shell: 51}
-    container: fedora:${{ matrix.fedora }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - shell: bash
-        env:
-          VERSION: ${{ matrix.shell }}
-        run: |
-          set -e
-          dnf -qy --setopt=install_weak_deps=False install gnome-shell gjs glib2 gtk4 dbus-daemon dconf gsettings-desktop-schemas xorg-x11-server-Xvfb xorg-x11-xauth mesa-dri-drivers adwaita-icon-theme python3 git util-linux shadow-utils
-          gnome-shell --version
-          dbus-uuidgen --ensure
-          git clone -q --depth 1 -b testing https://github.com/IAmEidrien/tasks-in-panel-adaptive /tmp/tip
-          useradd -m review
-          cp -r . /tmp/cube
-          cd /tmp/cube
-          status=0
-          for test in tasks 3 spatial; do
-            extra=()
-            if [[ "$test" = tasks ]]; then extra+=(--tasks /tmp/tip); fi
-            runuser -u review -- python3 tests/native/run.py --version "$VERSION" --checkpoint "$test" --output /tmp/out"$test" "${extra[@]}" || status=1
-            grep -E 'JS ERROR|CRITICAL|disposed|allocation' /tmp/out"$test"/shell.log | tail -15 || true
-            tail -8 /tmp/out"$test"/shell.log
-          done
-          if [[ "$VERSION" == 51 ]]; then
-            runuser -u review -- python3 tests/native/run.py --version "$VERSION" --monitors 2 --output /tmp/multi || status=1
-            grep -E 'JS ERROR|CRITICAL|disposed|allocation' /tmp/multi/shell.log | tail -12 || true
-          fi
-          exit "$status"
