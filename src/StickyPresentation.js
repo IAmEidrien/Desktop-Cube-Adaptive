@@ -122,7 +122,18 @@ export class StickyPresentation {
       }
       return;
     }
-    this._segments.set(view, {a: faces[from], b: faces[to], t});
+    // Only reconcile membership at a segment boundary or a handoff.
+    // Ordinary gesture updates need just the current preview transforms.
+    if (previous?.a === faces[from] && previous.b === faces[to]) {
+      const handoff = (previous.t < 0.5) !== (t < 0.5);
+      previous.t    = t;
+      if (!handoff) {
+        if (this._poses.size) this._queuePlacement();
+        return;
+      }
+    } else {
+      this._segments.set(view, {a: faces[from], b: faces[to], t});
+    }
     this.queue();
   }
   resetViews() {

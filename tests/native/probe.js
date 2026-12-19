@@ -383,7 +383,8 @@ export default class Probe extends Extension {
 
     const geometry        = [];
     const beginNativeDrag = async () => {
-      const preview         = workspaces()[0]._windows.find(w => w.metaWindow === window);
+      const face            = workspaces()[window.get_workspace().index()];
+      const preview         = face._windows.find(w => w.metaWindow === window);
       const parent          = preview.get_parent();
       const [x, y]          = preview.get_transformed_position();
       const [width, height] = preview.get_transformed_size();
@@ -478,16 +479,24 @@ export default class Probe extends Extension {
                                     Math.abs(box[2] - geometry[1].boxes[i][2]) < 3 &&
                                     Math.abs(box[3] - geometry[1].boxes[i][3]) < 3),
           'window count does not reduce drop surfaces');
-    const destination   = workspaces()[4];
-    const [tx, ty]      = destination.get_transformed_position(),
-               [tw, th] = destination.get_transformed_size();
-    move(tx + tw / 2, ty + th / 2);
-    await wait(150);
-    pointer.notify_button(GLib.get_monotonic_time(), 1, Clutter.ButtonState.RELEASED);
-    await wait(900);
+    const dropOn = async destination => {
+      const [tx, ty] = destination.get_transformed_position();
+      const [tw, th] = destination.get_transformed_size();
+      move(tx + tw / 2, ty + th / 2);
+      await wait(150);
+      release();
+      await wait(900);
+    };
+    await dropOn(workspaces()[4]);
     check(window.get_workspace().index() === 4,
           'real pointer drop reaches distant workspace');
     check(!spatial.active && !spatial.dragging, 'real pointer drop restores Cube');
+    window.get_workspace().activate(global.get_current_time());
+    await wait(1000);
+    await beginNativeDrag();
+    await dropOn(workspaces()[0]);
+    check(window.get_workspace().index() === 0 && !spatial.active,
+          'real return drop reaches the occupied workspace');
     spatial.begin(window);
     spatial.show(0);
     await wait(300);
