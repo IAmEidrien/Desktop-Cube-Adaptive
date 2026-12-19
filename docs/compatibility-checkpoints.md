@@ -99,6 +99,10 @@ conditional V-Shell ownership. Publication remains paused pending that review.
 
 ## Checkpoint 3: sticky presentation
 
+This historical checkpoint describes the original active-face policy. The
+[continuous presentation checks](adaptive-testing.md#continuous-pinned-window-presentation)
+cover the current gesture and desktop animation paths.
+
 `StickyPresentation` filters Overview membership without changing Meta.Window
 stickiness or workspace membership. Pointer polling is not added. Window,
 workspace, stacking and Overview drag signals coalesce reconciliation before

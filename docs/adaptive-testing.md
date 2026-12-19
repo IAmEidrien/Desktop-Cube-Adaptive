@@ -138,3 +138,23 @@ at 1× standalone with TIP-A and at 2× with V-Shell and TIP-A.
 The optional `watchDisplayedWindows` subscription returns exact primary
 activation targets. Older peers without it leave minimized previews in place.
 Neither workspace membership nor minimized state is inferred from the panel.
+
+## Continuous pinned window presentation
+
+The Overview uses the adjacent workspace layouts as endpoints for the current
+scroll adjustment. Only the nearer preview paints, accepts focus and participates
+in picking. Its local transform compensates for face rotation and interpolates
+the two allocated slots in view coordinates. Endpoint changes reconcile the
+temporary slots before redraw. A drag keeps its source through native snapback.
+
+Desktop switching uses the native stationary overlay and its normal stacking.
+Only a change of membership during an animation needs a temporary clone to
+bridge Shell's snapshot of the window groups. Moving windows stay on the native
+drag path.
+
+Use `--checkpoint 3` for the pinned window probe. It drives the real workspace
+adjustment forward and back between unequal layouts, samples stage geometry in
+`geometry.json`, checks Escape during a pointer drag, and records desktop switch
+progress and overlay visibility in `sticky-frames.json`. These tests exercise
+Shell actors and virtual input. A physical touchpad and visual inspection of
+overlapping windows are still needed to assess smoothness and occlusion.

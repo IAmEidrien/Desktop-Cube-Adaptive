@@ -282,3 +282,12 @@ test('minimized exclusion follows exact task objects and fails open without a pe
   a.minimized = true;
   assert.ok(!representedMinimized(a, targets));
 });
+
+test('pinned preview endpoints follow scroll position through jumps and reversals', () => {
+  const {segment} = load('src/StickyPresentation.js', ['segment']);
+  for (const value of [-0.1, 0, 0.25, 0.85, 2.4, 1.4, 0.25, 3.2]) {
+    const {from, to, t} = segment(value, 4);
+    assert.ok(from >= 0 && to <= 3 && to - from <= 1);
+    assert.equal(from + t, Math.max(0, Math.min(value, 3)));
+  }
+});

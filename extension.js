@@ -199,6 +199,7 @@ export default class DesktopCube extends Extension {
       // remain.
       const faceCount = cubeWorkspaces.length;
       if (faceCount <= 1 && !spatial?.active) {
+        extensionThis._sticky?.updateView(this, cubeWorkspaces, 0);
         if (!needsDelegatedState) {
           extensionThis._origUpdateWorkspacesState.apply(this);
         }
@@ -242,6 +243,7 @@ export default class DesktopCube extends Extension {
       // The transition still unfolds smoothly because cubeMode approaches zero on the way
       // there, but once settled we leave visibility and input entirely to GNOME/V-Shell.
       if (appDrawerMode > 0.999) {
+        extensionThis._sticky?.updateView(this, cubeWorkspaces, 0);
         this._workspaces.forEach(w => extensionThis._spatial?.releaseFace(w));
         return;
       }
@@ -392,6 +394,7 @@ export default class DesktopCube extends Extension {
       // The depth-sorting of cube faces is quite simple, we sort them by increasing
       // rotation angle so that they are drawn back-to-front.
       extensionThis._depthSortCubeFaces(cubeWorkspaces);
+      extensionThis._sticky?.updateView(this, cubeWorkspaces, cubeMode);
     };
 
     // Retain stable references to our wrappers. V-Shell refreshes some prototype methods
@@ -1412,6 +1415,7 @@ export default class DesktopCube extends Extension {
   }
 
   _resetCubeOverview() {
+    this._sticky?.resetViews();
     const display = Main.overview?._overview?.controls?._workspacesDisplay;
     for (const outer of display?._workspacesViews ?? []) {
       const view = outer._workspacesView ?? outer;
