@@ -493,6 +493,8 @@ export default class Probe extends Extension {
     check(!spatial.active && !spatial.dragging, 'real pointer drop restores Cube');
     window.get_workspace().activate(global.get_current_time());
     await wait(1000);
+    check(Math.abs(workspaces()[4].rotation_angle_y) < 0.01,
+          'destination faces the pointer after the drop and switch');
     await beginNativeDrag();
     await dropOn(workspaces()[0]);
     check(window.get_workspace().index() === 0 && !spatial.active,

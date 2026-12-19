@@ -171,6 +171,24 @@ export default class DesktopCube extends Extension {
       return Util.lerp(origValue, overlapValue, cubeMode);
     };
 
+    // After a drop Shell can skip a scroll update while the view awaits
+    // allocation. Fit-single faces overlap, so a later allocation alone
+    // cannot turn the destination face toward the pointer. Repair only
+    // missed transforms, leaving workspace activation to Shell.
+    const positions = new WeakMap();
+    const display   = Main.overview._overview.controls._workspacesDisplay;
+    const scroll    = display._scrollAdjustment;
+    const changed   = scroll.connect_after('notify::value', () => {
+      if (!Main.overview.visibleTarget || this._isAppGridActive()) return;
+      for (const outer of display._workspacesViews) {
+        const view = outer._workspacesView ?? outer;
+        if (view.mapped && view._updateWorkspacesState === this._cubeUpdateWorkspacesState &&
+            positions.get(view) !== scroll.value)
+          view._updateWorkspacesState();
+      }
+    });
+    this._disconnectScroll = () => scroll.disconnect(changed);
+
     // This is the main method which is called whenever the workspaces need to be
     // repositioned.
     // https://gitlab.gnome.org/GNOME/gnome-shell/-/blob/main/js/ui/workspacesView.js#L255
@@ -404,6 +422,7 @@ export default class DesktopCube extends Extension {
       // The depth-sorting of cube faces is quite simple, we sort them by increasing
       // rotation angle so that they are drawn back-to-front.
       extensionThis._depthSortCubeFaces(cubeWorkspaces);
+      positions.set(this, this._scrollAdjustment.value);
       extensionThis._sticky?.updateView(this, cubeWorkspaces, cubeMode);
     };
 
@@ -1082,6 +1101,8 @@ export default class DesktopCube extends Extension {
   // This function could be called after the extension is uninstalled, disabled in GNOME
   // Tweaks, when you log out or when the screen locks.
   disable() {
+    this._disconnectScroll?.();
+    this._disconnectScroll = null;
     this._releaseOwnedAnimation();
     this._sticky?.destroy();
     this._sticky = null;
