@@ -5,6 +5,7 @@ import GLib from 'gi://GLib';
 import Graphene from 'gi://Graphene';
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
+import {getLoginManager} from 'resource:///org/gnome/shell/misc/loginManager.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {WindowPreview} from 'resource:///org/gnome/shell/ui/windowPreview.js';
 import {Workspace} from 'resource:///org/gnome/shell/ui/workspace.js';
@@ -12,7 +13,7 @@ import {Workspace} from 'resource:///org/gnome/shell/ui/workspace.js';
 const TASKS = 'tasks-in-panel-adaptive@eidrien.local';
 
 export function representedMinimized(window, targets) {
-  return window.minimized && targets.has(window);
+  return window.minimized && !!targets?.has(window);
 }
 
 export function stickyOnFace(sticky, face, active) {
@@ -61,12 +62,18 @@ export class StickyPresentation {
     this._groups    = new Map();
     this._patches   = [];
     this._dropDepth = 0;
-    this._targets   = new Set();
+    this._targets   = null;
     this._segments  = new WeakMap();
     this._poses     = new Map();
     this._raised    = new WeakSet();
-    this._connect(Main.extensionManager, 'extension-state-changed', (_manager, info) => {
-      if (info.uuid === TASKS) this._bindTasks();
+    // Shell can rebase later extensions without changing their state.
+    // Even an unrelated extension notification can mean a new task bar.
+    this._connect(Main.extensionManager, 'extension-state-changed',
+                  () => this._bindTasks());
+    this._connect(Main.overview, 'showing', () => this._bindTasks());
+    this._connect(Main.sessionMode, 'updated', () => this._bindTasks());
+    this._connect(getLoginManager(), 'prepare-for-sleep', (_manager, sleeping) => {
+      if (!sleeping) this._bindTasks();
     });
     this._bindTasks();
     const policy = this;
@@ -275,20 +282,72 @@ export class StickyPresentation {
       sy: mix(left.height, right.height) / near.height,
     });
   }
-  _bindTasks() {
-    this._unwatch?.();
+  _unbindTasks() {
+    this._subscription = null;
+    if (this._retry) GLib.source_remove(this._retry);
+    this._retry   = 0;
+    const stop    = this._unwatch;
     this._unwatch = null;
-    this._targets.clear();
-    const peer = Main.extensionManager.lookup(TASKS);
-    if (peer?.state === 1 && typeof peer.stateObj?.watchDisplayedWindows === 'function') {
-      this._unwatch = peer.stateObj.watchDisplayedWindows(windows => {
-        this._targets = new Set(windows);
-        for (const window of windows)
-          if (window.minimized) this._affected.add(window);
-        this.queue();
-      });
+    try {
+      stop?.();
+    } catch (error) {
+      logError(error, 'Desktop Cube could not disconnect the previous task bar');
     }
+  }
+  _setTargets(windows) {
+    // Keep withdrawn targets in the reconciliation set until their layout
+    // slots have been restored, including while Overview is closed.
+    for (const window of this._targets ?? [])
+      if (this._windows.has(window) && window.minimized) this._affected.add(window);
+    this._targets = windows === null ? null : new Set(windows);
+    for (const window of this._targets ?? [])
+      if (window.minimized) this._affected.add(window);
     this.queue();
+  }
+  _bindTasks() {
+    this._unbindTasks();
+    const peer     = Main.extensionManager.lookup(TASKS);
+    const provider = peer?.state === 1 ? peer.stateObj : null;
+    const watch    = provider?.watchRestorableWindows ?? provider?.watchDisplayedWindows;
+    if (typeof watch !== 'function') {
+      this._setTargets(null);
+      return;
+    }
+    const token        = {};
+    this._subscription = token;
+    let delivered      = false;
+    try {
+      const stop = watch.call(provider, windows => {
+        if (!this._enabled || token !== this._subscription) return;
+        this._setTargets(windows);
+        if (windows !== null) {
+          delivered = true;
+          return;
+        }
+        // Bar destruction precedes its replacement during a rebase.
+        // Retry once outside the destroy signal, never poll an absent peer.
+        this._subscription = null;
+        if (!delivered) return;
+        this._retry = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+          this._retry = 0;
+          this._bindTasks();
+          return GLib.SOURCE_REMOVE;
+        });
+      });
+      if (typeof stop === 'function') {
+        if (delivered && token === this._subscription) {
+          this._unwatch = stop;
+          return;
+        }
+        stop();
+      }
+    } catch (error) {
+      logError(error, 'Desktop Cube could not subscribe to panel tasks');
+    }
+    if (token === this._subscription) {
+      this._subscription = null;
+      this._setTargets(null);
+    }
   }
   _patch(object, name, wrapper) {
     const original = object[name];
@@ -322,7 +381,7 @@ export class StickyPresentation {
                              group._hiddenWindows.filter(a => a !== actor);
                        this._windows.delete(window);
                        this._affected.delete(window);
-                       this._targets.delete(window);
+                       this._targets?.delete(window);
                        this.queue();
                      })
     ];
@@ -581,9 +640,8 @@ export class StickyPresentation {
   destroy() {
     this._enabled = false;
     this.resetViews();
-    this._unwatch?.();
-    this._unwatch = null;
-    this._targets.clear();
+    this._unbindTasks();
+    this._targets = null;
     if (this._later) global.compositor.get_laters().remove(this._later);
     this._later = 0;
     this.releaseDesktop();

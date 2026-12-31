@@ -361,3 +361,50 @@ test('foreground survives ordinary restacks and both face handoffs without movin
     assert.equal(view.front, t < 0.5 ? face : null);
   }
 });
+
+test('task snapshots recover after rebase, reject stale delivery and fail open', () => {
+  let peer, idle, stops = 0;
+  const {StickyPresentation, representedMinimized} = load('src/StickyPresentation.js',
+    ['StickyPresentation','representedMinimized'], {
+      Main: {extensionManager: {lookup: () => peer}},
+      GLib: {idle_add(_, fn) { idle = fn; return 1; }, source_remove() { idle = null; }},
+    });
+  const a = {minimized:true}, b = {minimized:true};
+  const policy = Object.assign(Object.create(StickyPresentation.prototype), {
+    _enabled:true, _windows:new Map([[a,1],[b,2]]), _affected:new Set(), queue() {},
+  });
+  const subscribe = (method, snapshot) => {
+    let publish;
+    peer = {state:1, stateObj:{[method](fn) {
+      publish = fn;
+      fn(snapshot);
+      return () => stops++;
+    }}};
+    return () => publish;
+  };
+  const old = subscribe('watchDisplayedWindows', [a]);
+  policy._bindTasks();
+  assert.ok(representedMinimized(a, policy._targets));
+  const current = subscribe('watchRestorableWindows', []);
+  policy._affected.clear();
+  policy._bindTasks();
+  old()([b]);
+  assert.equal(policy._targets.size, 0);
+  assert.ok(policy._affected.has(a));
+  current()([b]);
+  assert.ok(policy._affected.has(b));
+  current()(null);
+  assert.equal(policy._targets, null);
+  assert.equal(representedMinimized(b, policy._targets), false);
+  subscribe('watchRestorableWindows', [a]);
+  idle();
+  assert.ok(policy._targets.has(a));
+  assert.equal(stops, 2);
+  peer.stateObj.watchRestorableWindows = fn => { fn([b]); return null; };
+  policy._bindTasks();
+  assert.equal(policy._targets, null);
+  peer.stateObj.watchRestorableWindows = () => () => stops++;
+  policy._bindTasks();
+  assert.equal(stops, 4);
+  assert.equal(policy._targets, null);
+});
