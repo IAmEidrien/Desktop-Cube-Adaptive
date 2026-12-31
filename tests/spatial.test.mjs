@@ -319,3 +319,45 @@ test('spatial cells fit projected bounds without shrinking native layouts', () =
     }
   }
 });
+
+test('foreground survives ordinary restacks and both face handoffs without moving DND', () => {
+  let order;
+  const {StickyPresentation} = load('src/StickyPresentation.js', ['StickyPresentation'], {
+    global: {display: {sort_windows_by_stacking: () => order}},
+  });
+  const policy = Object.create(StickyPresentation.prototype);
+  policy._raised = new WeakSet();
+  policy._affected = new Set([1]);
+  policy._segments = new WeakMap();
+  const children = [];
+  const parent = {
+    set_child_above_sibling(p, above) {
+      assert.equal(above, null);
+      children.splice(children.indexOf(p), 1);
+      children.push(p);
+    },
+    set_child_below_sibling(p, above) {
+      children.splice(children.indexOf(p), 1);
+      children.splice(children.indexOf(above), 0, p);
+    },
+  };
+  const make = sticky => ({
+    metaWindow: {is_on_all_workspaces: () => sticky},
+    get_parent: () => parent,
+    get_next_sibling() { return children[children.indexOf(this) + 1] ?? null; },
+  });
+  const a = make(true), b = make(true), normal = make(false), drag = make(true);
+  drag.inDrag = true;
+  const view = {set_child_above_sibling(f) { this.front = f; }};
+  const face = {_container: parent, _windows: [a,b,normal,drag],
+    get_parent: () => view, get_next_sibling: () => ({})};
+  for (const [t, low, high] of [[0.49,a,b],[0.5,b,a],[0.51,a,b],[0.3,b,a]]) {
+    children.splice(0, children.length, high, drag, low, normal);
+    order = [low.metaWindow, high.metaWindow];
+    view.front = null;
+    policy._segments.set(view, {a: face, b: {}, t});
+    policy._foreground(face);
+    assert.deepEqual(children, [drag, normal, low, high]);
+    assert.equal(view.front, t < 0.5 ? face : null);
+  }
+});

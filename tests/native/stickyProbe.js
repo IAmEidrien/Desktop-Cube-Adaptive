@@ -3,7 +3,9 @@
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
+import Graphene from 'gi://Graphene';
 import Meta from 'gi://Meta';
+import Shell from 'gi://Shell';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {Workspace} from 'resource:///org/gnome/shell/ui/workspace.js';
 
@@ -18,6 +20,7 @@ export async function runSticky({root, cubeID, peerID, toggle, check, wait}) {
     await toggle(cubeID, true);
     const cube   = Main.extensionManager.lookup(cubeID).stateObj;
     const sticky = cube._sticky;
+    cube._settings.set_boolean('do-explode', !peer);
     const window = global.get_window_actors()
                      .map(a => a.meta_window)
                      .find(w => w.title === 'org.eidrien.CubeLifecycle');
@@ -71,7 +74,10 @@ export async function runSticky({root, cubeID, peerID, toggle, check, wait}) {
     const adj             = view._scrollAdjustment;
     const origin          = active();
     const samplesOverview = [];
-    view.startTouchGesture();
+    // All monitors share one adjustment. An idle secondary view would
+    // activate the next workspace when the gesture crosses its midpoint.
+    const views = Main.overview._overview.controls._workspacesDisplay._workspacesViews;
+    for (const outer of views) outer.startTouchGesture();
     for (const offset of [0.2, 0.48, 0.52, 0.8, 0.52, 0.48, 0.2, 0]) {
       adj.value = origin + offset;
       await wait(150);
@@ -86,10 +92,35 @@ export async function runSticky({root, cubeID, peerID, toggle, check, wait}) {
       const bounds = [...p.get_transformed_position(), ...p.get_transformed_size()];
       check(bounds.every(Number.isFinite) && bounds[2] > 0 && bounds[3] > 0,
             'finite pinned geometry');
-      samplesOverview.push(bounds);
       if (offset) check(p.transform_set, 'transition compensates for face rotation');
+      // Put an ordinary native preview over the same rectangle, then
+      // trigger Shell's hover restack. Sample the actual framebuffer.
+      if (offset >= 0.5) {
+        const other  = p._workspace._windows.find(q => q.metaWindow !== window);
+        const matrix = p.get_transform();
+        const [x, y] = other.get_pivot_point();
+        matrix.translate(new Graphene.Point3D(
+          {x: -other.x - x * other.width, y: -other.y - y * other.height}));
+        other.set_transform(matrix);
+        other.showOverlay(false);
+        await wait(100);
+        const cx           = Math.round(bounds[0] + bounds[2] * 0.35);
+        const cy           = Math.round(bounds[1] + bounds[3] * 0.35);
+        const [ok, ox, oy] = other.transform_stage_point(cx, cy);
+        check(ok && ox > 0 && oy > 0 && ox < other.width && oy < other.height,
+              'sample lies inside ordinary preview');
+        const [color] = await new Shell.Screenshot().pick_color(cx, cy);
+        check(color.red > 180 && color.green < 70 && color.blue < 70,
+              'pinned red client paints over ordinary hover');
+        check(
+          p.contains(global.stage.get_actor_at_pos(Clutter.PickMode.REACTIVE, cx, cy)),
+          'pinned preview receives pointer at overlapping pixel');
+        other.hideOverlay(false);
+        other.set_transform(null);
+      }
+      samplesOverview.push(bounds);
     }
-    view.endTouchGesture();
+    for (const outer of views) outer.endTouchGesture();
     await wait(400);
     GLib.file_set_contents(`${root}/geometry.json`, JSON.stringify(samplesOverview));
     const start = samplesOverview[0], far = samplesOverview[3];
@@ -103,6 +134,20 @@ export async function runSticky({root, cubeID, peerID, toggle, check, wait}) {
             'pinned preview follows the gesture without a jump');
     }
     check(correct() && !sticky._poses.size, 'gesture reversal releases temporary poses');
+    const secondPinned = others()[0];
+    secondPinned.stick();
+    await wait(400);
+    for (const top of [window, secondPinned]) {
+      top.raise();
+      await wait(200);
+      const stack = shown()[0]._container.get_children().filter(p => p.metaWindow);
+      check(
+        stack.at(-1).metaWindow === top && stack.at(-2).metaWindow.is_on_all_workspaces(),
+        'two pinned previews follow Mutter stacking');
+    }
+    secondPinned.unstick();
+    secondPinned.change_workspace(neighbor);
+    await wait(500);
     check(Main.overview.visibleTarget &&
             Main.overview._overview.controls._stateAdjustment.value > 0.99,
           'Overview input state is settled before real sticky drag');

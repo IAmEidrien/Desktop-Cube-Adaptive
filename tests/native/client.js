@@ -10,6 +10,14 @@ app.connect('activate', () => {
       default_width: 400,
       default_height: 280,
     });
+    if (ARGV[0] === 'org.eidrien.CubeLifecycle') {
+      const marker = new Gtk.DrawingArea();
+      marker.set_draw_func((_area, cr) => {
+        cr.setSourceRGB(1, 0, 0);
+        cr.paint();
+      });
+      win.set_child(marker);
+    }
     win.present();
   }
 });

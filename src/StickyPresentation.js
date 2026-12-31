@@ -6,6 +6,7 @@ import Graphene from 'gi://Graphene';
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import {WindowPreview} from 'resource:///org/gnome/shell/ui/windowPreview.js';
 import {Workspace} from 'resource:///org/gnome/shell/ui/workspace.js';
 
 const TASKS = 'tasks-in-panel-adaptive@eidrien.local';
@@ -63,6 +64,7 @@ export class StickyPresentation {
     this._targets   = new Set();
     this._segments  = new WeakMap();
     this._poses     = new Map();
+    this._raised    = new WeakSet();
     this._connect(Main.extensionManager, 'extension-state-changed', (_manager, info) => {
       if (info.uuid === TASKS) this._bindTasks();
     });
@@ -75,6 +77,17 @@ export class StickyPresentation {
          (!representedMinimized(window, policy._targets) &&
           policy._onFace(window, this)));
     });
+    // Shell restacks on hover as well as on changes to the desktop stack.
+    // Run after the entire sibling chain has been rebuilt.
+    for (const [target, name] of [[WindowPreview.prototype, '_restack'],
+                                  [proto, 'syncStacking'], [proto, '_addWindowClone']]) {
+      const method = target[name];
+      this._patch(target, name, function(...args) {
+        const result = method.apply(this, args);
+        if (policy._enabled) policy._foreground(this._workspace ?? this);
+        return result;
+      });
+    }
     for (const name of ['handleDragOver', 'acceptDrop']) {
       const method = proto[name];
       this._patch(proto, name, function(...args) {
@@ -109,9 +122,43 @@ export class StickyPresentation {
     for (const actor of global.get_window_actors()) this._watch(actor.meta_window);
     this.queue();
   }
+  _foreground(face) {
+    const parent = face._container;
+    if (!parent || !this._affected.size) return;
+    const pinned = face._windows.filter(p => !p.inDrag && p.get_parent() === parent &&
+                                          p.metaWindow.is_on_all_workspaces());
+    if (!pinned.length) return;
+    // Shell may raise the newly active workspace before the scroll
+    // adjustment reaches it. Reassert the painted endpoint across faces.
+    const view = face.get_parent();
+    const span = this._segments.get(view);
+    if (span && face === (span.t < 0.5 ? span.a : span.b) && face.get_next_sibling())
+      view.set_child_above_sibling(face, null);
+    // Clutter paints and picks in sibling order. Keep the actual previews
+    // in WorkspaceLayout so allocation, overlay and DND all use one transform.
+    if (pinned.length > 1) {
+      const order =
+        global.display.sort_windows_by_stacking(pinned.map(p => p.metaWindow));
+      pinned.sort((a, b) => order.indexOf(a.metaWindow) - order.indexOf(b.metaWindow));
+    }
+    let above = null;
+    for (const preview of pinned.reverse()) {
+      this._raised.add(preview);
+      if (preview.get_next_sibling() !== above) {
+        if (above)
+          parent.set_child_below_sibling(preview, above);
+        else
+          parent.set_child_above_sibling(preview, null);
+      }
+      above = preview;
+    }
+  }
   updateView(view, faces, cubeMode) {
     const previous      = this._segments.get(view);
     const {from, to, t} = segment(view._scrollAdjustment.value, faces.length);
+    // Face sorting puts the smallest absolute angle last (the higher
+    // index wins a tie). Use the same midpoint as the interpolation handoff.
+    const front = faces[t < 0.5 ? from : to];
     // A drop can empty a dynamic workspace. Its actor may outlive its
     // Mutter index during workspace collection, so compare live identities.
     const settled = from === to &&
@@ -121,6 +168,7 @@ export class StickyPresentation {
         this._segments.delete(view);
         this.queue();
       }
+      if (front) this._foreground(front);
       return;
     }
     // Only reconcile membership at a segment boundary or a handoff.
@@ -128,12 +176,14 @@ export class StickyPresentation {
     if (previous?.a === faces[from] && previous.b === faces[to]) {
       const handoff = (previous.t < 0.5) !== (t < 0.5);
       previous.t    = t;
+      this._foreground(front);
       if (!handoff) {
         if (this._poses.size) this._queuePlacement();
         return;
       }
     } else {
       this._segments.set(view, {a: faces[from], b: faces[to], t});
+      this._foreground(front);
     }
     this.queue();
   }
@@ -182,7 +232,7 @@ export class StickyPresentation {
     const right     = b._windows.find(p => p.metaWindow === window);
     if (!left || !right) return;
     // Both native layouts supply live slots. Paint and pick only the preview
-    // on the front face, preserving its normal position in the window stack.
+    // on the front face, above its ordinary previews.
     const near = t < 0.5 ? left : right;
     this._pose(left, near === left);
     this._pose(right, near === right);
@@ -364,6 +414,22 @@ export class StickyPresentation {
       }
       if (!window.is_on_all_workspaces() && !representedMinimized(window, this._targets))
         this._affected.delete(window);
+    }
+    // Unpinning and extension disable need not emit a Mutter restack.
+    // Rebuild Shell's ordinary chain for any surviving former foreground.
+    let indices;
+    for (const face of workspaces) {
+      const released =
+        face._windows.filter(p => this._raised.has(p) &&
+                               (!this._enabled || !p.metaWindow.is_on_all_workspaces()));
+      if (released.length) {
+        for (const p of released) this._raised.delete(p);
+        indices ??= Object.fromEntries(global.get_window_actors().map(
+          (actor, i) => [actor.meta_window.get_stable_sequence(), i]));
+        face.syncStacking(indices);
+      } else if (this._enabled) {
+        this._foreground(face);
+      }
     }
   }
   track(monitors) {
